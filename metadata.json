@@ -1,0 +1,6 @@
+{
+  "name": "هم‌اتاقی — مدیریت خوابگاه ۵ نفره",
+  "description": "اپلیکیشن مدیریت هزینه‌ها، موجودی انبار، تسویه‌حساب و گزارش‌های مالی اتاق خوابگاه ۵ نفره با تقویم شمسی و زبان فارسی",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

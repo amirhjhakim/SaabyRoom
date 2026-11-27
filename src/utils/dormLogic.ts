@@ -1,0 +1,535 @@
+import {
+  JalaliDate,
+  ExpenseCategory,
+  Expense,
+  Settlement,
+  MemberId,
+  Member,
+  MemberFinancialSummary,
+  DebtTransfer,
+  ParticipantShare,
+  SplitMethod,
+  InventoryItem,
+  LocalNotificationSettings,
+  PersianWeekday,
+} from '../types';
+
+export const MEMBERS: Member[] = [
+  {
+    id: 'hakim',
+    fullName: 'امیرحسین حکیم‌الهی',
+    shortName: 'امیرحسین ح.',
+    initial: 'ا',
+    colorHex: '#0d9488',
+    bgClass: 'bg-teal-600',
+    textClass: 'text-teal-700 dark:text-teal-300',
+  },
+  {
+    id: 'marzani',
+    fullName: 'سیدیاسین مرزانی',
+    shortName: 'سیدیاسین م.',
+    initial: 'س',
+    colorHex: '#2563eb',
+    bgClass: 'bg-blue-600',
+    textClass: 'text-blue-700 dark:text-blue-300',
+  },
+  {
+    id: 'mohiti',
+    fullName: 'امیرحسین محیطی',
+    shortName: 'امیرحسین م.',
+    initial: 'ا',
+    colorHex: '#7c3aed',
+    bgClass: 'bg-violet-600',
+    textClass: 'text-violet-700 dark:text-violet-300',
+  },
+  {
+    id: 'sedaghat',
+    fullName: 'مجتبی صداقت',
+    shortName: 'مجتبی ص.',
+    initial: 'م',
+    colorHex: '#d97706',
+    bgClass: 'bg-amber-600',
+    textClass: 'text-amber-700 dark:text-amber-300',
+  },
+  {
+    id: 'vahedi',
+    fullName: 'جلال‌الدین واحدی',
+    shortName: 'جلال‌الدین و.',
+    initial: 'ج',
+    colorHex: '#e11d48',
+    bgClass: 'bg-rose-600',
+    textClass: 'text-rose-700 dark:text-rose-300',
+  },
+];
+
+export const JALALI_MONTHS = [
+  'فروردین',
+  'اردیبهشت',
+  'خرداد',
+  'تیر',
+  'مرداد',
+  'شهریور',
+  'مهر',
+  'آبان',
+  'آذر',
+  'دی',
+  'بهمن',
+  'اسفند',
+];
+
+export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
+  'خوراکی',
+  'نظافت',
+  'قبض',
+  'وسایل',
+  'سایر',
+];
+
+export const CATEGORY_COLORS: Record<ExpenseCategory, string> = {
+  'خوراکی': '#0d9488', // Teal
+  'نظافت': '#2563eb', // Blue
+  'قبض': '#d97706',   // Amber
+  'وسایل': '#7c3aed', // Violet
+  'سایر': '#64748b',  // Slate
+};
+
+const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+
+export function getMemberById(id: MemberId): Member {
+  return MEMBERS.find((m) => m.id === id) || MEMBERS[0];
+}
+
+/**
+ * Converts any Persian or Arabic digits in a string to standard English digits (0-9)
+ */
+export function toEnglishDigits(input: string | number): string {
+  const str = String(input);
+  return str
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632));
+}
+
+/**
+ * Parses a numeric input (which may contain Persian/Arabic digits or commas) into a clean integer
+ */
+export function parseNumericInput(input: string): number {
+  const clean = toEnglishDigits(input).replace(/[^0-9.]/g, '');
+  const num = parseFloat(clean);
+  return isNaN(num) ? 0 : Math.round(num);
+}
+
+/**
+ * Converts English digits to Persian digits
+ */
+export function toPersianDigits(input: string | number): string {
+  const str = String(input);
+  return str.replace(/\d/g, (d) => PERSIAN_DIGITS[parseInt(d, 10)]);
+}
+
+/**
+ * Formats a number with Persian thousands separator (٬)
+ */
+export function formatPersianNumber(amount: number): string {
+  const rounded = Math.round(Math.abs(amount));
+  const withCommas = rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '٬');
+  const persian = toPersianDigits(withCommas);
+  return amount < 0 ? `${persian}-` : persian;
+}
+
+/**
+ * Formats an amount in Iranian Toman with Persian digits and «تومان» unit
+ */
+export function formatToman(amount: number, showSign = false): string {
+  const rounded = Math.round(amount);
+  const absFormatted = formatPersianNumber(Math.abs(rounded));
+  if (showSign && rounded > 0) {
+    return `+${absFormatted} تومان`;
+  }
+  if (rounded < 0) {
+    return `${absFormatted}- تومان`;
+  }
+  return `${absFormatted} تومان`;
+}
+
+/**
+ * Formats a JalaliDate object into readable Persian string e.g. «۶ آذر ۱۴۰۵»
+ */
+export function formatJalaliDate(date: JalaliDate): string {
+  const monthName = JALALI_MONTHS[(date.month - 1) % 12] || JALALI_MONTHS[0];
+  return `${toPersianDigits(date.day)} ${monthName} ${toPersianDigits(date.year)}`;
+}
+
+/**
+ * Formats a Jalali month & year key e.g. «آذر ۱۴۰۵»
+ */
+export function formatJalaliMonthYear(year: number, month: number): string {
+  const monthName = JALALI_MONTHS[(month - 1) % 12] || JALALI_MONTHS[0];
+  return `${monthName} ${toPersianDigits(year)}`;
+}
+
+/**
+ * Returns number of days in a given Jalali month
+ */
+export function getJalaliMonthDays(year: number, month: number): number {
+  if (month >= 1 && month <= 6) return 31;
+  if (month >= 7 && month <= 11) return 30;
+  // Esfand leap year approximation
+  const isLeap = ((year + 2346) * 0.24219858156) % 1 < 0.24219858156;
+  return isLeap ? 30 : 29;
+}
+
+/**
+ * Compares two Jalali dates (returns positive if a > b, negative if a < b, 0 if equal)
+ */
+export function compareJalaliDates(a: JalaliDate, b: JalaliDate): number {
+  if (a.year !== b.year) return a.year - b.year;
+  if (a.month !== b.month) return a.month - b.month;
+  return a.day - b.day;
+}
+
+/**
+ * Computes participant shares for equal, custom, or percentage split methods
+ */
+export function calculateParticipantShares(
+  totalAmount: number,
+  participantIds: MemberId[],
+  splitMethod: SplitMethod,
+  customAmounts?: Record<MemberId, number>,
+  percentages?: Record<MemberId, number>
+): { shares: ParticipantShare[]; isValid: boolean; errorMessage?: string } {
+  if (participantIds.length === 0) {
+    return {
+      shares: [],
+      isValid: false,
+      errorMessage: 'حداقل یک نفر باید در این هزینه سهیم باشد.',
+    };
+  }
+
+  if (totalAmount <= 0) {
+    return {
+      shares: [],
+      isValid: false,
+      errorMessage: 'مبلغ کل هزینه باید بیشتر از صفر باشد.',
+    };
+  }
+
+  if (splitMethod === 'equal') {
+    const count = participantIds.length;
+    const baseShare = Math.floor(totalAmount / count);
+    const remainder = totalAmount - baseShare * count;
+    const shares: ParticipantShare[] = participantIds.map((memberId, idx) => ({
+      memberId,
+      amount: idx === 0 ? baseShare + remainder : baseShare,
+    }));
+    return { shares, isValid: true };
+  }
+
+  if (splitMethod === 'custom') {
+    const shares: ParticipantShare[] = participantIds.map((memberId) => ({
+      memberId,
+      amount: Math.round(customAmounts?.[memberId] || 0),
+    }));
+    const sum = shares.reduce((acc, s) => acc + s.amount, 0);
+    if (sum !== totalAmount) {
+      const diff = totalAmount - sum;
+      return {
+        shares,
+        isValid: false,
+        errorMessage:
+          diff > 0
+            ? `مجموع سهم‌ها ${formatToman(diff)} کمتر از مبلغ کل است.`
+            : `مجموع سهم‌ها ${formatToman(Math.abs(diff))} بیشتر از مبلغ کل است.`,
+      };
+    }
+    return { shares, isValid: true };
+  }
+
+  // percentage
+  const totalPct = participantIds.reduce(
+    (acc, id) => acc + (percentages?.[id] || 0),
+    0
+  );
+  if (Math.abs(totalPct - 100) > 0.01) {
+    return {
+      shares: [],
+      isValid: false,
+      errorMessage: `مجموع درصدها باید دقیقاً ۱۰۰٪ باشد (مجموع فعلی: ${toPersianDigits(totalPct)}٪).`,
+    };
+  }
+
+  let allocated = 0;
+  const shares: ParticipantShare[] = participantIds.map((memberId, idx) => {
+    const pct = percentages?.[memberId] || 0;
+    if (idx === participantIds.length - 1) {
+      return {
+        memberId,
+        amount: totalAmount - allocated,
+        percentage: pct,
+      };
+    }
+    const amt = Math.round((totalAmount * pct) / 100);
+    allocated += amt;
+    return {
+      memberId,
+      amount: amt,
+      percentage: pct,
+    };
+  });
+
+  return { shares, isValid: true };
+}
+
+/**
+ * Calculates each member's total paid, total share, and net balance across expenses and settlements
+ */
+export function calculateMemberBalances(
+  expenses: Expense[] = [],
+  settlements: Settlement[] = [],
+  filterMonth?: { year: number; month: number } | null
+): MemberFinancialSummary[] {
+  const filteredExpenses = filterMonth
+    ? expenses.filter(
+        (e) =>
+          e.jalaliDate.year === filterMonth.year &&
+          e.jalaliDate.month === filterMonth.month
+      )
+    : expenses;
+
+  const filteredSettlements = filterMonth
+    ? settlements.filter(
+        (s) =>
+          s.jalaliDate.year === filterMonth.year &&
+          s.jalaliDate.month === filterMonth.month
+      )
+    : settlements;
+
+  const summaryMap: Record<MemberId, MemberFinancialSummary> = {
+    hakim: { memberId: 'hakim', totalPaid: 0, totalShare: 0, netBalance: 0 },
+    marzani: { memberId: 'marzani', totalPaid: 0, totalShare: 0, netBalance: 0 },
+    mohiti: { memberId: 'mohiti', totalPaid: 0, totalShare: 0, netBalance: 0 },
+    sedaghat: { memberId: 'sedaghat', totalPaid: 0, totalShare: 0, netBalance: 0 },
+    vahedi: { memberId: 'vahedi', totalPaid: 0, totalShare: 0, netBalance: 0 },
+  };
+
+  for (const exp of filteredExpenses) {
+    for (const payer of exp.payers) {
+      if (summaryMap[payer.memberId]) {
+        summaryMap[payer.memberId].totalPaid += payer.amount;
+        summaryMap[payer.memberId].netBalance += payer.amount;
+      }
+    }
+    for (const part of exp.participants) {
+      if (summaryMap[part.memberId]) {
+        summaryMap[part.memberId].totalShare += part.amount;
+        summaryMap[part.memberId].netBalance -= part.amount;
+      }
+    }
+  }
+
+  for (const st of filteredSettlements) {
+    if (summaryMap[st.fromMemberId]) {
+      summaryMap[st.fromMemberId].netBalance += st.amount;
+    }
+    if (summaryMap[st.toMemberId]) {
+      summaryMap[st.toMemberId].netBalance -= st.amount;
+    }
+  }
+
+  return MEMBERS.map((m) => ({
+    ...summaryMap[m.id],
+    totalPaid: Math.round(summaryMap[m.id].totalPaid),
+    totalShare: Math.round(summaryMap[m.id].totalShare),
+    netBalance: Math.round(summaryMap[m.id].netBalance),
+  }));
+}
+
+/**
+ * Simplifies debts into the minimum number of transfers from debtors to creditors
+ */
+export function simplifyDebts(
+  balances: MemberFinancialSummary[]
+): DebtTransfer[] {
+  const debtors = balances
+    .filter((b) => b.netBalance < -10)
+    .map((b) => ({ memberId: b.memberId, amount: Math.abs(b.netBalance) }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const creditors = balances
+    .filter((b) => b.netBalance > 10)
+    .map((b) => ({ memberId: b.memberId, amount: b.netBalance }))
+    .sort((a, b) => b.amount - a.amount);
+
+  const transfers: DebtTransfer[] = [];
+  let i = 0;
+  let j = 0;
+
+  while (i < debtors.length && j < creditors.length) {
+    const debtor = debtors[i];
+    const creditor = creditors[j];
+    const settledAmount = Math.min(debtor.amount, creditor.amount);
+
+    if (settledAmount > 10) {
+      transfers.push({
+        from: debtor.memberId,
+        to: creditor.memberId,
+        amount: Math.round(settledAmount),
+      });
+    }
+
+    debtor.amount -= settledAmount;
+    creditor.amount -= settledAmount;
+
+    if (debtor.amount <= 10) i++;
+    if (creditor.amount <= 10) j++;
+  }
+
+  return transfers;
+}
+
+/**
+ * Calculates category breakdown for pie/donut chart in Reports tab
+ */
+export function calculateCategoryBreakdown(
+  expenses: Expense[],
+  filterMonth?: { year: number; month: number } | null
+): {
+  category: ExpenseCategory;
+  amount: number;
+  percentage: number;
+  count: number;
+  color: string;
+}[] {
+  const filtered = filterMonth
+    ? expenses.filter(
+        (e) =>
+          e.jalaliDate.year === filterMonth.year &&
+          e.jalaliDate.month === filterMonth.month
+      )
+    : expenses;
+
+  const total = filtered.reduce((acc, e) => acc + e.amount, 0);
+
+  const byCat: Record<ExpenseCategory, { amount: number; count: number }> = {
+    'خوراکی': { amount: 0, count: 0 },
+    'نظافت': { amount: 0, count: 0 },
+    'قبض': { amount: 0, count: 0 },
+    'وسایل': { amount: 0, count: 0 },
+    'سایر': { amount: 0, count: 0 },
+  };
+
+  for (const exp of filtered) {
+    byCat[exp.category].amount += exp.amount;
+    byCat[exp.category].count += 1;
+  }
+
+  return EXPENSE_CATEGORIES.map((category) => {
+    const amount = byCat[category].amount;
+    const percentage = total > 0 ? Math.round((amount / total) * 1000) / 10 : 0;
+    return {
+      category,
+      amount,
+      percentage,
+      count: byCat[category].count,
+      color: CATEGORY_COLORS[category],
+    };
+  }).sort((a, b) => b.amount - a.amount);
+}
+
+export const PERSIAN_WEEKDAYS: PersianWeekday[] = [
+  'شنبه',
+  'یکشنبه',
+  'دوشنبه',
+  'سه‌شنبه',
+  'چهارشنبه',
+  'پنج‌شنبه',
+  'جمعه',
+];
+
+export const DEFAULT_NOTIFICATION_SETTINGS: LocalNotificationSettings = {
+  weeklyBalanceReminderEnabled: true,
+  weeklyReminderDay: 'پنج‌شنبه',
+  weeklyReminderTime: '20:00',
+  lowStockNotificationEnabled: true,
+  lowStockAlertMode: 'instant',
+};
+
+/**
+ * Builds a localized Persian notification payload for the weekly balance reminder
+ */
+export function buildWeeklyBalanceNotificationPayload(
+  currentUser: MemberId,
+  balances: MemberFinancialSummary[],
+  transfers: DebtTransfer[]
+): { title: string; body: string } {
+  const member = getMemberById(currentUser);
+  const userSummary = balances.find((b) => b.memberId === currentUser);
+  const net = userSummary?.netBalance || 0;
+
+  if (Math.abs(net) <= 10) {
+    return {
+      title: `یادآور هفتگی تسویه‌حساب (${member.fullName})`,
+      body: 'حساب شما در اتاق کاملاً صاف است و بدهی یا طلبی ندارید.',
+    };
+  }
+
+  if (net > 10) {
+    const incoming = transfers.filter((t) => t.to === currentUser);
+    const details =
+      incoming.length > 0
+        ? incoming
+            .map((t) => `${getMemberById(t.from).fullName} (${formatToman(t.amount)})`)
+            .join('، ')
+        : '';
+    return {
+      title: `یادآور هفتگی: ${formatToman(net)} طلبکار هستید`,
+      body: details
+        ? `مجموع طلب شما ${formatToman(net)} است. پرداخت‌کنندگان به شما: ${details}.`
+        : `مجموع طلب فعلی شما در اتاق ${formatToman(net)} است.`,
+    };
+  }
+
+  const outgoing = transfers.filter((t) => t.from === currentUser);
+  const details =
+    outgoing.length > 0
+      ? outgoing
+          .map((t) => `${formatToman(t.amount)} به ${getMemberById(t.to).fullName}`)
+          .join('، ')
+      : '';
+  return {
+    title: `یادآور هفتگی: ${formatToman(Math.abs(net))} بدهکار هستید`,
+    body: details
+      ? `برای صاف شدن حساب خود لطفاً پرداخت کنید: ${details}.`
+      : `مجموع بدهی فعلی شما در اتاق ${formatToman(Math.abs(net))} است.`,
+  };
+}
+
+/**
+ * Builds a localized Persian notification payload for low-stock inventory items
+ */
+export function buildLowStockNotificationPayload(
+  inventory: InventoryItem[]
+): { title: string; body: string; lowStockCount: number } {
+  const lowItems = inventory.filter((item) => item.quantity <= item.minThreshold);
+
+  if (lowItems.length === 0) {
+    return {
+      title: 'وضعیت انبار اتاق نرمال است',
+      body: 'تمام اقلام انبار خوابگاه بالاتر از حد نصاب موجودی هستند.',
+      lowStockCount: 0,
+    };
+  }
+
+  const itemSummaries = lowItems
+    .map(
+      (item) =>
+        `${item.name} (${toPersianDigits(item.quantity)} ${item.unit})`
+    )
+    .join('، ');
+
+  return {
+    title: `هشدار کمبود موجودی انبار (${toPersianDigits(lowItems.length)} قلم)`,
+    body: `موجودی این اقلام رو به اتمام است: ${itemSummaries}.`,
+    lowStockCount: lowItems.length,
+  };
+}
+

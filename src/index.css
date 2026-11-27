@@ -1,0 +1,19 @@
+@import "tailwindcss";
+@import "vazirmatn/Vazirmatn-font-face.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html, body {
+    font-family: "Vazirmatn", system-ui, -apple-system, sans-serif;
+    line-height: 1.65;
+    direction: rtl;
+  }
+
+  input, textarea, select, button {
+    font-family: "Vazirmatn", system-ui, -apple-system, sans-serif;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

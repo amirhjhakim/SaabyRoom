@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  toEnglishDigits,
+  toPersianDigits,
+  parseNumericInput,
+  formatToman,
+  calculateParticipantShares,
+  calculateMemberBalances,
+  simplifyDebts,
+  calculateCategoryBreakdown,
+  buildWeeklyBalanceNotificationPayload,
+  buildLowStockNotificationPayload,
+} from './dormLogic';
+import { Expense, InventoryItem, Settlement } from '../types';
+
+test('Persian and English digit conversions and Toman formatting', () => {
+  assert.equal(toEnglishDigits('۱۲۵۰٬۰۰۰'), '1250٬000');
+  assert.equal(parseNumericInput('۱٬۲۵۰٬۰۰۰'), 1250000);
+  assert.equal(parseNumericInput('340000'), 340000);
+  assert.equal(toPersianDigits(1405), '۱۴۰۵');
+  assert.equal(formatToman(1250000), '۱٬۲۵۰٬۰۰۰ تومان');
+});
+
+test('Equal, custom, and percentage split calculation and validation', () => {
+  const equalRes = calculateParticipantShares(
+    150000,
+    ['hakim', 'marzani', 'mohiti', 'sedaghat', 'vahedi'],
+    'equal'
+  );
+  assert.equal(equalRes.isValid, true);
+  assert.equal(equalRes.shares.length, 5);
+  assert.equal(equalRes.shares[0].amount, 30000);
+
+  const customInvalid = calculateParticipantShares(
+    100000,
+    ['hakim', 'marzani'],
+    'custom',
+    { hakim: 40000, marzani: 40000, mohiti: 0, sedaghat: 0, vahedi: 0 }
+  );
+  assert.equal(customInvalid.isValid, false);
+
+  const pctValid = calculateParticipantShares(
+    200000,
+    ['hakim', 'marzani'],
+    'percentage',
+    undefined,
+    { hakim: 60, marzani: 40, mohiti: 0, sedaghat: 0, vahedi: 0 }
+  );
+  assert.equal(pctValid.isValid, true);
+  assert.equal(pctValid.shares[0].amount, 120000);
+  assert.equal(pctValid.shares[1].amount, 80000);
+});
+
+test('Balance calculation, debt simplification, and category pie breakdown', () => {
+  const sampleExpenses: Expense[] = [
+    {
+      id: 'e1',
+      title: 'خرید مرغ و برنج',
+      amount: 500000,
+      payers: [{ memberId: 'hakim', amount: 500000 }],
+      participants: [
+        { memberId: 'hakim', amount: 100000 },
+        { memberId: 'marzani', amount: 100000 },
+        { memberId: 'mohiti', amount: 100000 },
+        { memberId: 'sedaghat', amount: 100000 },
+        { memberId: 'vahedi', amount: 100000 },
+      ],
+      splitMethod: 'equal',
+      category: 'خوراکی',
+      jalaliDate: { year: 1405, month: 9, day: 5 },
+      createdAt: 1000,
+      createdBy: 'hakim',
+    },
+    {
+      id: 'e2',
+      title: 'قبض اینترنت',
+      amount: 250000,
+      payers: [{ memberId: 'vahedi', amount: 250000 }],
+      participants: [
+        { memberId: 'hakim', amount: 50000 },
+        { memberId: 'marzani', amount: 50000 },
+        { memberId: 'mohiti', amount: 50000 },
+        { memberId: 'sedaghat', amount: 50000 },
+        { memberId: 'vahedi', amount: 50000 },
+      ],
+      splitMethod: 'equal',
+      category: 'قبض',
+      jalaliDate: { year: 1405, month: 9, day: 6 },
+      createdAt: 2000,
+      createdBy: 'vahedi',
+    },
+  ];
+
+  const settlements: Settlement[] = [
+    {
+      id: 's1',
+      fromMemberId: 'marzani',
+      toMemberId: 'hakim',
+      amount: 50000,
+      jalaliDate: { year: 1405, month: 9, day: 6 },
+      createdAt: 3000,
+      recordedBy: 'marzani',
+    },
+  ];
+
+  const balances = calculateMemberBalances(sampleExpenses, settlements);
+  const hakimBal = balances.find((b) => b.memberId === 'hakim')!;
+  const marzaniBal = balances.find((b) => b.memberId === 'marzani')!;
+  const vahediBal = balances.find((b) => b.memberId === 'vahedi')!;
+
+  // hakim paid 500k, share 150k, received 50k settlement -> net +300k
+  assert.equal(hakimBal.netBalance, 300000);
+  // marzani paid 0, share 150k, paid 50k settlement -> net -100k
+  assert.equal(marzaniBal.netBalance, -100000);
+  // vahedi paid 250k, share 150k -> net +100k
+  assert.equal(vahediBal.netBalance, 100000);
+
+  const transfers = simplifyDebts(balances);
+  const totalTransferred = transfers.reduce((acc, t) => acc + t.amount, 0);
+  assert.equal(totalTransferred, 400000);
+
+  const breakdown = calculateCategoryBreakdown(sampleExpenses);
+  assert.equal(breakdown[0].category, 'خوراکی');
+  assert.equal(breakdown[0].amount, 500000);
+  assert.equal(breakdown[1].category, 'قبض');
+  assert.equal(breakdown[1].amount, 250000);
+
+  // Weekly balance notification payload test
+  const creditorNotif = buildWeeklyBalanceNotificationPayload('hakim', balances, transfers);
+  assert.ok(creditorNotif.title.includes('۳۰۰٬۰۰۰ تومان طلبکار'));
+  const debtorNotif = buildWeeklyBalanceNotificationPayload('marzani', balances, transfers);
+  assert.ok(debtorNotif.title.includes('۱۰۰٬۰۰۰ تومان بدهکار'));
+
+  // Low-stock notification payload test
+  const sampleInventory: InventoryItem[] = [
+    {
+      id: 'i1',
+      name: 'تخم‌مرغ محلی',
+      category: 'خوراکی',
+      quantity: 3,
+      unit: 'عدد',
+      minThreshold: 6,
+      ownership: 'مشترک',
+      updatedAt: 1000,
+    },
+    {
+      id: 'i2',
+      name: 'برنج طارم',
+      category: 'خوراکی',
+      quantity: 5,
+      unit: 'کیلو',
+      minThreshold: 2,
+      ownership: 'مشترک',
+      updatedAt: 1000,
+    },
+  ];
+  const lowStockNotif = buildLowStockNotificationPayload(sampleInventory);
+  assert.equal(lowStockNotif.lowStockCount, 1);
+  assert.ok(lowStockNotif.title.includes('۱ قلم'));
+  assert.ok(lowStockNotif.body.includes('تخم‌مرغ محلی'));
+});
+

@@ -9,7 +9,6 @@ coverage/
 # Environment files
 .env
 .env.*
-!.env.example
 
 # Runtime data
 data/

@@ -13,7 +13,7 @@ A Persian (Farsi), RTL-first web application for managing shared expenses, inven
 
 ## Requirements
 
-- Node.js 22 or newer
+- Node.js 22.12 or newer
 - npm
 
 ## Getting started
@@ -46,7 +46,7 @@ npm test
 
 The Express server provides room-state REST and Server-Sent Events endpoints. Runtime state is stored under `data/`, which is intentionally excluded from version control.
 
-The app can run locally without external credentials. Keep real secrets in a local `.env` file and never commit them. Use `.env.example` as a template when environment variables are needed.
+The server reads `PORT` and `NODE_ENV` from the process environment. No API key is required for the current local application.
 
 ## Project structure
 

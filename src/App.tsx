@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Home,
   Receipt,
@@ -28,6 +28,7 @@ import {
   buildLowStockNotificationPayload,
   buildWeeklyBalanceNotificationPayload,
   calculateMemberBalances,
+  calculateParticipantShares,
   DEFAULT_NOTIFICATION_SETTINGS,
   formatJalaliDate,
   formatToman,
@@ -44,7 +45,12 @@ import {
   INITIAL_SETTLEMENTS,
   INITIAL_SHOPPING_ITEMS,
 } from './utils/seedData';
+import { SyncedRoomState, useRoomSync } from './utils/useRoomSync';
 import { MemberAvatar } from './components/SharedUI';
+import {
+  CustomScrollArea,
+  GlobalWindowScrollIndicator,
+} from './components/ScrollIndicator';
 import { HomeTab } from './components/HomeTab';
 import { ExpensesTab } from './components/ExpensesTab';
 import { InventoryTab } from './components/InventoryTab';
@@ -104,10 +110,6 @@ export default function App() {
     );
   });
 
-  const [remindersEnabled, setRemindersEnabled] = useState<boolean>(() =>
-    loadFromStorage(STORAGE_KEYS.REMINDERS, true)
-  );
-
   const [notificationSettings, setNotificationSettings] =
     useState<LocalNotificationSettings>(() =>
       loadFromStorage(
@@ -115,6 +117,10 @@ export default function App() {
         DEFAULT_NOTIFICATION_SETTINGS
       )
     );
+
+  const anyRemindersEnabled =
+    notificationSettings.weeklyBalanceReminderEnabled ||
+    notificationSettings.lowStockNotificationEnabled;
 
   const [notificationLog, setNotificationLog] = useState<
     LocalNotificationRecord[]
@@ -197,10 +203,6 @@ export default function App() {
   }, [archivedMonths]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.REMINDERS, JSON.stringify(remindersEnabled));
-  }, [remindersEnabled]);
-
-  useEffect(() => {
     localStorage.setItem(
       STORAGE_KEYS.NOTIFICATION_SETTINGS,
       JSON.stringify(notificationSettings)
@@ -221,22 +223,62 @@ export default function App() {
     }, 3500);
   };
 
-  const logActivity = (
+  const handleApplyRemoteState = useCallback((remote: SyncedRoomState) => {
+    setExpenses(remote.expenses);
+    setInventory(remote.inventory);
+    setSettlements(remote.settlements);
+    setShoppingList(remote.shoppingList);
+    setActivities(remote.activities);
+    setArchivedMonths(remote.archivedMonths);
+  }, []);
+
+  const { broadcastMutation } = useRoomSync({
+    state: {
+      expenses,
+      inventory,
+      settlements,
+      shoppingList,
+      activities,
+      archivedMonths,
+    },
+    onApplyRemoteState: handleApplyRemoteState,
+  });
+
+  const commitRoomUpdate = (
+    partial: Partial<Omit<SyncedRoomState, 'updatedAt' | 'clientId'>>
+  ) => {
+    const nextState: Omit<SyncedRoomState, 'updatedAt' | 'clientId'> = {
+      expenses: partial.expenses ?? expenses,
+      inventory: partial.inventory ?? inventory,
+      settlements: partial.settlements ?? settlements,
+      shoppingList: partial.shoppingList ?? shoppingList,
+      activities: partial.activities ?? activities,
+      archivedMonths: partial.archivedMonths ?? archivedMonths,
+    };
+
+    if (partial.expenses !== undefined) setExpenses(partial.expenses);
+    if (partial.inventory !== undefined) setInventory(partial.inventory);
+    if (partial.settlements !== undefined) setSettlements(partial.settlements);
+    if (partial.shoppingList !== undefined) setShoppingList(partial.shoppingList);
+    if (partial.activities !== undefined) setActivities(partial.activities);
+    if (partial.archivedMonths !== undefined) setArchivedMonths(partial.archivedMonths);
+
+    broadcastMutation(nextState);
+  };
+
+  const makeActivity = (
     actorId: MemberId,
     description: string,
     type: ActivityLog['type'],
     jalaliDate = DEFAULT_TODAY_JALALI
-  ) => {
-    const newAct: ActivityLog = {
-      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      actorId,
-      description,
-      jalaliDate,
-      timestamp: Date.now(),
-      type,
-    };
-    setActivities((prev) => [newAct, ...prev]);
-  };
+  ): ActivityLog => ({
+    id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    actorId,
+    description,
+    jalaliDate,
+    timestamp: Date.now(),
+    type,
+  });
 
   const activeUser: MemberId = currentUser || 'hakim';
   const balances = calculateMemberBalances(expenses, settlements);
@@ -298,10 +340,10 @@ export default function App() {
     existingId?: string
   ) => {
     if (existingId) {
-      setExpenses((prev) =>
-        prev.map((e) => (e.id === existingId ? { ...e, ...expData } : e))
+      const nextExpenses = expenses.map((e) =>
+        e.id === existingId ? { ...e, ...expData } : e
       );
-      logActivity(
+      const act = makeActivity(
         activeUser,
         `${getMemberById(activeUser).fullName} هزینه «${expData.title}» (${formatToman(
           expData.amount
@@ -309,6 +351,10 @@ export default function App() {
         'expense',
         expData.jalaliDate
       );
+      commitRoomUpdate({
+        expenses: nextExpenses,
+        activities: [act, ...activities],
+      });
       showToast('تغییرات هزینه با موفقیت ذخیره شد.');
     } else {
       const newExp: Expense = {
@@ -317,59 +363,71 @@ export default function App() {
         createdBy: activeUser,
         createdAt: Date.now(),
       };
-      setExpenses((prev) => [newExp, ...prev]);
       const payerText =
         expData.payers.length === 1
           ? getMemberById(expData.payers[0].memberId).fullName
           : expData.payers.map((p) => getMemberById(p.memberId).fullName).join(' و ');
-      logActivity(
+      const act = makeActivity(
         activeUser,
         `${payerText} ${formatToman(expData.amount)} برای «${expData.title}» پرداخت کرد.`,
         'expense',
         expData.jalaliDate
       );
+      commitRoomUpdate({
+        expenses: [newExp, ...expenses],
+        activities: [act, ...activities],
+      });
       showToast('هزینه جدید با موفقیت ثبت شد.');
     }
   };
 
   const handleDeleteExpense = (expenseId: string) => {
     const target = expenses.find((e) => e.id === expenseId);
-    setExpenses((prev) => prev.filter((e) => e.id !== expenseId));
+    const nextExpenses = expenses.filter((e) => e.id !== expenseId);
     if (target) {
-      logActivity(
+      const act = makeActivity(
         activeUser,
         `${getMemberById(activeUser).fullName} هزینه «${target.title}» (${formatToman(
           target.amount
         )}) را حذف کرد.`,
         'expense'
       );
+      commitRoomUpdate({
+        expenses: nextExpenses,
+        activities: [act, ...activities],
+      });
       showToast('هزینه حذف شد.');
+    } else {
+      commitRoomUpdate({ expenses: nextExpenses });
     }
   };
 
   const handleAdjustQuantity = (
     itemId: string,
     delta: number,
-    expenseInfo?: { amount: number; payerId: MemberId }
+    expenseInfo?: { amount: number; payerId: MemberId; participantIds: MemberId[] }
   ) => {
     const target = inventory.find((i) => i.id === itemId);
     if (!target) return;
     const newQty = Math.max(0, target.quantity + delta);
 
-    setInventory((prev) =>
-      prev.map((i) =>
-        i.id === itemId ? { ...i, quantity: newQty, updatedAt: Date.now() } : i
-      )
+    const nextInventory = inventory.map((i) =>
+      i.id === itemId ? { ...i, quantity: newQty, updatedAt: Date.now() } : i
     );
 
     const actionWord = delta > 0 ? 'افزایش' : 'کاهش';
-    logActivity(
-      activeUser,
-      `${getMemberById(activeUser).fullName} موجودی «${target.name}» را ${toPersianDigits(
-        Math.abs(delta)
-      )} ${target.unit} ${actionWord} داد (موجودی: ${toPersianDigits(newQty)} ${target.unit}).`,
-      'inventory'
-    );
+    const nextActivities: ActivityLog[] = [
+      makeActivity(
+        activeUser,
+        `${getMemberById(activeUser).fullName} موجودی «${target.name}» را ${toPersianDigits(
+          Math.abs(delta)
+        )} ${target.unit} ${actionWord} داد (موجودی: ${toPersianDigits(newQty)} ${target.unit}).`,
+        'inventory'
+      ),
+      ...activities,
+    ];
+
+    let nextExpenses = expenses;
 
     if (
       notificationSettings.lowStockNotificationEnabled &&
@@ -385,13 +443,21 @@ export default function App() {
     }
 
     if (expenseInfo && expenseInfo.amount > 0 && target.ownership === 'مشترک') {
-      const perPerson = Math.floor(expenseInfo.amount / MEMBERS.length);
+      const selectedParticipants =
+        expenseInfo.participantIds.length > 0
+          ? expenseInfo.participantIds
+          : MEMBERS.map((m) => m.id);
+      const participantResult = calculateParticipantShares(
+        expenseInfo.amount,
+        selectedParticipants,
+        'equal'
+      );
       const linkedExpense: Expense = {
         id: `exp-inv-${Date.now()}`,
         title: `شارژ انبار: ${target.name} (${toPersianDigits(Math.abs(delta))} ${target.unit})`,
         amount: expenseInfo.amount,
         payers: [{ memberId: expenseInfo.payerId, amount: expenseInfo.amount }],
-        participants: MEMBERS.map((m) => ({ memberId: m.id, amount: perPerson })),
+        participants: participantResult.shares,
         splitMethod: 'equal',
         category:
           target.category === 'نظافت'
@@ -404,44 +470,65 @@ export default function App() {
         createdAt: Date.now(),
         linkedInventoryId: target.id,
       };
-      setExpenses((prev) => [linkedExpense, ...prev]);
-      logActivity(
-        expenseInfo.payerId,
-        `${getMemberById(expenseInfo.payerId).fullName} ${formatToman(
-          expenseInfo.amount
-        )} بابت خرید «${target.name}» پرداخت کرد.`,
-        'expense'
+      nextExpenses = [linkedExpense, ...expenses];
+      nextActivities.unshift(
+        makeActivity(
+          expenseInfo.payerId,
+          `${getMemberById(expenseInfo.payerId).fullName} ${formatToman(
+            expenseInfo.amount
+          )} بابت خرید «${target.name}» پرداخت کرد.`,
+          'expense'
+        )
       );
       showToast(`موجودی «${target.name}» شارژ شد و هزینه آن ثبت گردید.`);
     }
+
+    commitRoomUpdate({
+      inventory: nextInventory,
+      expenses: nextExpenses,
+      activities: nextActivities,
+    });
   };
 
   const handleAddInventoryItem = (
     itemData: Omit<InventoryItem, 'id' | 'updatedAt'>,
-    expenseInfo?: { amount: number; payerId: MemberId }
+    expenseInfo?: { amount: number; payerId: MemberId; participantIds: MemberId[] }
   ) => {
     const newItem: InventoryItem = {
       ...itemData,
       id: `inv-${Date.now()}`,
       updatedAt: Date.now(),
     };
-    setInventory((prev) => [newItem, ...prev]);
-    logActivity(
-      activeUser,
-      `${getMemberById(activeUser).fullName} کالای «${newItem.name}» (${toPersianDigits(
-        newItem.quantity
-      )} ${newItem.unit}) را به انبار اضافه کرد.`,
-      'inventory'
-    );
+    const nextInventory = [newItem, ...inventory];
+    const nextActivities: ActivityLog[] = [
+      makeActivity(
+        activeUser,
+        `${getMemberById(activeUser).fullName} کالای «${newItem.name}» (${toPersianDigits(
+          newItem.quantity
+        )} ${newItem.unit}) را به انبار اضافه کرد.`,
+        'inventory'
+      ),
+      ...activities,
+    ];
+
+    let nextExpenses = expenses;
 
     if (expenseInfo && expenseInfo.amount > 0 && newItem.ownership === 'مشترک') {
-      const perPerson = Math.floor(expenseInfo.amount / MEMBERS.length);
+      const selectedParticipants =
+        expenseInfo.participantIds.length > 0
+          ? expenseInfo.participantIds
+          : MEMBERS.map((m) => m.id);
+      const participantResult = calculateParticipantShares(
+        expenseInfo.amount,
+        selectedParticipants,
+        'equal'
+      );
       const linkedExpense: Expense = {
         id: `exp-inv-${Date.now()}`,
         title: `خرید انبار: ${newItem.name}`,
         amount: expenseInfo.amount,
         payers: [{ memberId: expenseInfo.payerId, amount: expenseInfo.amount }],
-        participants: MEMBERS.map((m) => ({ memberId: m.id, amount: perPerson })),
+        participants: participantResult.shares,
         splitMethod: 'equal',
         category:
           newItem.category === 'نظافت'
@@ -454,23 +541,63 @@ export default function App() {
         createdAt: Date.now(),
         linkedInventoryId: newItem.id,
       };
-      setExpenses((prev) => [linkedExpense, ...prev]);
+      nextExpenses = [linkedExpense, ...expenses];
+      nextActivities.unshift(
+        makeActivity(
+          expenseInfo.payerId,
+          `${getMemberById(expenseInfo.payerId).fullName} ${formatToman(
+            expenseInfo.amount
+          )} بابت خرید «${newItem.name}» پرداخت کرد.`,
+          'expense'
+        )
+      );
       showToast('کالا به انبار اضافه شد و هزینه مشترک آن نیز ثبت گردید.');
     } else {
       showToast('کالای جدید به انبار اضافه شد.');
     }
+
+    commitRoomUpdate({
+      inventory: nextInventory,
+      expenses: nextExpenses,
+      activities: nextActivities,
+    });
+  };
+
+  const handleUpdateInventoryItem = (
+    itemId: string,
+    updates: Omit<InventoryItem, 'id' | 'updatedAt'>
+  ) => {
+    const nextInventory = inventory.map((item) =>
+      item.id === itemId ? { ...item, ...updates, updatedAt: Date.now() } : item
+    );
+    const act = makeActivity(
+      activeUser,
+      `${getMemberById(activeUser).fullName} مشخصات کالای «${updates.name}» را در انبار ویرایش کرد.`,
+      'inventory'
+    );
+    commitRoomUpdate({
+      inventory: nextInventory,
+      activities: [act, ...activities],
+    });
+    showToast('مشخصات کالا با موفقیت به‌روزرسانی شد.');
   };
 
   const handleDeleteInventoryItem = (itemId: string) => {
     const target = inventory.find((i) => i.id === itemId);
-    setInventory((prev) => prev.filter((i) => i.id !== itemId));
+    const nextInventory = inventory.filter((i) => i.id !== itemId);
     if (target) {
-      logActivity(
+      const act = makeActivity(
         activeUser,
         `${getMemberById(activeUser).fullName} کالای «${target.name}» را از انبار حذف کرد.`,
         'inventory'
       );
+      commitRoomUpdate({
+        inventory: nextInventory,
+        activities: [act, ...activities],
+      });
       showToast('کالا از انبار حذف شد.');
+    } else {
+      commitRoomUpdate({ inventory: nextInventory });
     }
   };
 
@@ -483,18 +610,27 @@ export default function App() {
       isAutoLowStock: false,
       addedBy: activeUser,
     };
-    setShoppingList((prev) => [item, ...prev]);
+    commitRoomUpdate({ shoppingList: [item, ...shoppingList] });
     showToast('به لیست خرید اضافه شد.');
   };
 
   const handleToggleShoppingItem = (id: string) => {
-    setShoppingList((prev) =>
-      prev.map((s) => (s.id === id ? { ...s, checked: !s.checked } : s))
+    const nextList = shoppingList.map((s) =>
+      s.id === id ? { ...s, checked: !s.checked } : s
     );
+    commitRoomUpdate({ shoppingList: nextList });
   };
 
   const handleDeleteShoppingItem = (id: string) => {
-    setShoppingList((prev) => prev.filter((s) => s.id !== id));
+    commitRoomUpdate({
+      shoppingList: shoppingList.filter((s) => s.id !== id),
+    });
+  };
+
+  const handleClearCheckedShoppingItems = () => {
+    const nextList = shoppingList.filter((s) => !s.checked);
+    commitRoomUpdate({ shoppingList: nextList });
+    showToast('موارد خریداری‌شده از لیست پاک شدند.');
   };
 
   const handleRecordSettlement = (
@@ -506,8 +642,7 @@ export default function App() {
       recordedBy: activeUser,
       createdAt: Date.now(),
     };
-    setSettlements((prev) => [newSt, ...prev]);
-    logActivity(
+    const act = makeActivity(
       activeUser,
       `${getMemberById(payment.fromMemberId).fullName} مبلغ ${formatToman(
         payment.amount
@@ -515,30 +650,39 @@ export default function App() {
       'settlement',
       payment.jalaliDate
     );
+    commitRoomUpdate({
+      settlements: [newSt, ...settlements],
+      activities: [act, ...activities],
+    });
     showToast('پرداخت تسویه‌حساب با موفقیت ثبت شد.');
   };
 
   const handleArchiveMonth = (monthKey: string) => {
     if (!archivedMonths.includes(monthKey)) {
-      setArchivedMonths((prev) => [...prev, monthKey]);
-      logActivity(
+      const act = makeActivity(
         activeUser,
         `${getMemberById(activeUser).fullName} پرونده مالی ماه ${toPersianDigits(
           monthKey
         )} را بست و بایگانی کرد.`,
         'archive'
       );
+      commitRoomUpdate({
+        archivedMonths: [...archivedMonths, monthKey],
+        activities: [act, ...activities],
+      });
       showToast('ماه انتخاب‌شده بسته و بایگانی شد.');
     }
   };
 
   const handleResetDemoData = () => {
-    setExpenses(INITIAL_EXPENSES);
-    setInventory(INITIAL_INVENTORY);
-    setSettlements(INITIAL_SETTLEMENTS);
-    setShoppingList(INITIAL_SHOPPING_ITEMS);
-    setActivities(INITIAL_ACTIVITIES);
-    setArchivedMonths([]);
+    commitRoomUpdate({
+      expenses: INITIAL_EXPENSES,
+      inventory: INITIAL_INVENTORY,
+      settlements: INITIAL_SETTLEMENTS,
+      shoppingList: INITIAL_SHOPPING_ITEMS,
+      activities: INITIAL_ACTIVITIES,
+      archivedMonths: [],
+    });
     setIsSettingsOpen(false);
     showToast('اطلاعات نمونه اولیه اتاق ۵ نفره بازنشانی شد.');
   };
@@ -547,6 +691,7 @@ export default function App() {
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-4">
+        <GlobalWindowScrollIndicator />
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm space-y-6">
           <div className="text-center space-y-2">
             <div className="w-14 h-14 rounded-2xl bg-teal-600 text-white font-bold text-2xl flex items-center justify-center mx-auto shadow-md shadow-teal-600/20">
@@ -587,6 +732,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+      <GlobalWindowScrollIndicator />
       <header className="sticky top-0 z-30 h-14 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 shrink-0">
           <div className="w-8 h-8 rounded-xl bg-teal-600 text-white font-bold text-sm flex items-center justify-center">
@@ -704,10 +850,12 @@ export default function App() {
             shoppingList={shoppingList}
             onAdjustQuantity={handleAdjustQuantity}
             onAddInventoryItem={handleAddInventoryItem}
+            onUpdateInventoryItem={handleUpdateInventoryItem}
             onDeleteInventoryItem={handleDeleteInventoryItem}
             onAddShoppingItem={handleAddShoppingItem}
             onToggleShoppingItem={handleToggleShoppingItem}
             onDeleteShoppingItem={handleDeleteShoppingItem}
+            onClearCheckedShoppingItems={handleClearCheckedShoppingItems}
             onShowToast={showToast}
           />
         )}
@@ -780,53 +928,60 @@ export default function App() {
           aria-label="تغییر کاربر"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <UserCheck className="w-5 h-5 text-teal-600" />
-                <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                  تغییر کاربر فعال
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsUserPickerOpen(false)}
-                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {MEMBERS.map((m) => (
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <CustomScrollArea
+              className="max-h-[85vh]"
+              contentClassName="max-h-[85vh] p-6 space-y-4"
+              indicatorId="user-picker-modal"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <UserCheck className="w-5 h-5 text-teal-600" />
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                    تغییر کاربر فعال
+                  </h3>
+                </div>
                 <button
-                  key={m.id}
                   type="button"
-                  onClick={() => {
-                    setCurrentUser(m.id);
-                    setIsUserPickerOpen(false);
-                    showToast(`کاربر فعال به «${m.fullName}» تغییر یافت.`);
-                  }}
-                  className={`w-full min-h-[52px] px-4 py-2.5 rounded-2xl border flex items-center justify-between transition-colors ${
-                    activeUser === m.id
-                      ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/40'
-                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
+                  onClick={() => setIsUserPickerOpen(false)}
+                  aria-label="بستن"
+                  className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
                 >
-                  <div className="flex items-center gap-2.5">
-                    <MemberAvatar memberId={m.id} size="sm" />
-                    <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {m.fullName}
-                    </span>
-                  </div>
-                  {activeUser === m.id && (
-                    <span className="text-xs font-bold text-teal-600 dark:text-teal-400">
-                      کاربر فعلی
-                    </span>
-                  )}
+                  <X className="w-4 h-4" />
                 </button>
-              ))}
-            </div>
+              </div>
+
+              <div className="space-y-2">
+                {MEMBERS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setCurrentUser(m.id);
+                      setIsUserPickerOpen(false);
+                      showToast(`کاربر فعال به «${m.fullName}» تغییر یافت.`);
+                    }}
+                    className={`w-full min-h-[52px] px-4 py-2.5 rounded-2xl border flex items-center justify-between transition-colors ${
+                      activeUser === m.id
+                        ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/40'
+                        : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <MemberAvatar memberId={m.id} size="sm" />
+                      <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {m.fullName}
+                      </span>
+                    </div>
+                    {activeUser === m.id && (
+                      <span className="text-xs font-bold text-teal-600 dark:text-teal-400">
+                        کاربر فعلی
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </CustomScrollArea>
           </div>
         </div>
       )}
@@ -839,96 +994,110 @@ export default function App() {
           aria-label="تنظیمات برنامه"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                تنظیمات اتاق
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsSettingsOpen(false)}
-                className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between">
-                <div>
-                  <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                    کاربر فعلی دستگاه
-                  </div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    {getMemberById(activeUser).fullName}
-                  </div>
-                </div>
+          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden">
+            <CustomScrollArea
+              className="max-h-[85vh]"
+              contentClassName="max-h-[85vh] p-6 space-y-5"
+              indicatorId="settings-modal"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+                  تنظیمات اتاق
+                </h3>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsSettingsOpen(false);
-                    setIsUserPickerOpen(true);
-                  }}
-                  className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold"
+                  onClick={() => setIsSettingsOpen(false)}
+                  aria-label="بستن"
+                  className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
                 >
-                  تغییر کاربر
+                  <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setDarkMode(!darkMode)}
-                className="w-full p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-right"
-              >
-                <div className="flex items-center gap-3">
-                  {darkMode ? (
-                    <Moon className="w-5 h-5 text-teal-400" />
-                  ) : (
-                    <Sun className="w-5 h-5 text-amber-500" />
-                  )}
+              <div className="space-y-3">
+                <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between">
                   <div>
                     <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      حالت نمایش (روز / شب)
+                      کاربر فعلی دستگاه
                     </div>
-                    <div className="text-xs text-slate-500">
-                      {darkMode ? 'حالت تیره (شب) فعال است' : 'حالت روشن (روز) فعال است'}
-                    </div>
-                  </div>
-                </div>
-                <span className="text-xs font-bold text-teal-600 dark:text-teal-400">
-                  تغییر
-                </span>
-              </button>
-
-              <label className="w-full p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between cursor-pointer">
-                <div className="flex items-center gap-3">
-                  <Bell className="w-5 h-5 text-teal-600" />
-                  <div>
-                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                      یادآورهای هوشمند
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      اعلان اتمام موجودی انبار و یادآور هفتگی تسویه
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      {getMemberById(activeUser).fullName}
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      setIsUserPickerOpen(true);
+                    }}
+                    className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-teal-600 text-white text-xs font-bold"
+                  >
+                    تغییر کاربر
+                  </button>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={remindersEnabled}
-                  onChange={(e) => setRemindersEnabled(e.target.checked)}
-                  className="w-5 h-5 accent-teal-600 rounded"
-                />
-              </label>
 
-              <button
-                type="button"
-                onClick={handleResetDemoData}
-                className="w-full min-h-[48px] p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>بازنشانی داده‌های نمونه اولیه اتاق</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setDarkMode(!darkMode)}
+                  className="w-full p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between text-right"
+                >
+                  <div className="flex items-center gap-3">
+                    {darkMode ? (
+                      <Moon className="w-5 h-5 text-teal-400" />
+                    ) : (
+                      <Sun className="w-5 h-5 text-amber-500" />
+                    )}
+                    <div>
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        حالت نمایش (روز / شب)
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {darkMode ? 'حالت تیره (شب) فعال است' : 'حالت روشن (روز) فعال است'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-xs font-bold text-teal-600 dark:text-teal-400">
+                    تغییر
+                  </span>
+                </button>
+
+                <label className="w-full p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 flex items-center justify-between cursor-pointer">
+                  <div className="flex items-center gap-3">
+                    <Bell className="w-5 h-5 text-teal-600" />
+                    <div>
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                        یادآورهای هوشمند
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        اعلان اتمام موجودی انبار و یادآور هفتگی تسویه
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={anyRemindersEnabled}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setNotificationSettings((prev) => ({
+                        ...prev,
+                        weeklyBalanceReminderEnabled: next,
+                        lowStockNotificationEnabled: next,
+                      }));
+                    }}
+                    className="w-5 h-5 accent-teal-600 rounded"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleResetDemoData}
+                  className="w-full min-h-[48px] p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>بازنشانی داده‌های نمونه اولیه اتاق</span>
+                </button>
+              </div>
+            </CustomScrollArea>
           </div>
         </div>
       )}

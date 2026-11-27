@@ -26,6 +26,7 @@ import {
   formatToman,
   getMemberById,
   MEMBERS,
+  normalizePersianText,
   toPersianDigits,
 } from '../utils/dormLogic';
 import { DEFAULT_TODAY_JALALI } from '../utils/seedData';
@@ -35,6 +36,7 @@ import {
   MemberAvatar,
   PersianNumberInput,
 } from './SharedUI';
+import { CustomScrollArea } from './ScrollIndicator';
 
 interface ExpensesTabProps {
   currentUser: MemberId;
@@ -182,10 +184,48 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const distributeSplitValues = (
+    method: SplitMethod,
+    ids: MemberId[],
+    totalAmt: number
+  ) => {
+    const next: Record<MemberId, number> = {
+      hakim: 0,
+      marzani: 0,
+      mohiti: 0,
+      sedaghat: 0,
+      vahedi: 0,
+    };
+    if (ids.length === 0) {
+      setCustomSplitValues(next);
+      return;
+    }
+    if (method === 'percentage') {
+      const base = Math.floor(100 / ids.length);
+      const rem = 100 - base * ids.length;
+      ids.forEach((pid, idx) => {
+        next[pid] = idx === 0 ? base + rem : base;
+      });
+    } else if (method === 'custom') {
+      const base = Math.floor(totalAmt / ids.length);
+      const rem = totalAmt - base * ids.length;
+      ids.forEach((pid, idx) => {
+        next[pid] = idx === 0 ? base + rem : base;
+      });
+    }
+    setCustomSplitValues(next);
+  };
+
   const handleToggleParticipant = (id: MemberId) => {
-    setParticipantIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    setParticipantIds((prev) => {
+      const nextIds = prev.includes(id)
+        ? prev.filter((item) => item !== id)
+        : [...prev, id];
+      if (splitMethod !== 'equal') {
+        distributeSplitValues(splitMethod, nextIds, amount);
+      }
+      return nextIds;
+    });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -253,11 +293,12 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
     setIsAddModalOpen(false);
   };
 
+  const normalizedQuery = normalizePersianText(searchQuery);
   const filteredExpenses = expenses.filter((exp) => {
     const matchesSearch =
-      !searchQuery.trim() ||
-      exp.title.includes(searchQuery.trim()) ||
-      (exp.note && exp.note.includes(searchQuery.trim()));
+      !normalizedQuery ||
+      normalizePersianText(exp.title).includes(normalizedQuery) ||
+      (exp.note && normalizePersianText(exp.note).includes(normalizedQuery));
     const matchesCat = selectedCategory === 'all' || exp.category === selectedCategory;
     const matchesPerson =
       selectedPerson === 'all' ||
@@ -462,7 +503,11 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
           aria-label="جزئیات هزینه"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 max-h-[90vh] overflow-y-auto space-y-5">
+          <CustomScrollArea
+            indicatorId="expense-detail"
+            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[90vh]"
+            contentClassName="p-6 space-y-5"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
                 <span className="text-xs font-medium text-teal-600 dark:text-teal-400">
@@ -576,7 +621,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                 <span>حذف</span>
               </button>
             </div>
-          </div>
+          </CustomScrollArea>
         </div>
       )}
 
@@ -601,9 +646,15 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
           aria-label={editingExpenseId ? 'ویرایش هزینه' : 'ثبت هزینه جدید'}
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
+          <CustomScrollArea
+            indicatorId="expense-form"
+            className="w-full max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[92vh]"
+            contentClassName="p-6"
+          >
           <form
             onSubmit={handleSubmit}
-            className="w-full max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 max-h-[92vh] overflow-y-auto space-y-5"
+            noValidate
+            className="space-y-5"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100">
@@ -679,7 +730,23 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                 </label>
                 <button
                   type="button"
-                  onClick={() => setIsMultiPayer(!isMultiPayer)}
+                  onClick={() => {
+                    const nextMulti = !isMultiPayer;
+                    setIsMultiPayer(nextMulti);
+                    if (nextMulti && amount > 0) {
+                      const currentSum = Object.values(multiPayerAmounts).reduce((a, b) => a + b, 0);
+                      if (currentSum === 0) {
+                        setMultiPayerAmounts({
+                          hakim: 0,
+                          marzani: 0,
+                          mohiti: 0,
+                          sedaghat: 0,
+                          vahedi: 0,
+                          [singlePayerId]: amount,
+                        });
+                      }
+                    }
+                  }}
                   className="text-xs font-bold text-teal-600 dark:text-teal-400"
                 >
                   {isMultiPayer ? 'تغییر به تک‌پرداخت‌کننده' : 'پرداخت چندنفری (دونگی)'}
@@ -724,6 +791,19 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                       </div>
                     </div>
                   ))}
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700 flex items-center justify-between text-xs tabular-nums">
+                    <span className="text-slate-500">مجموع واردشده:</span>
+                    <span
+                      className={`font-bold ${
+                        Object.values(multiPayerAmounts).reduce((a, b) => a + b, 0) === amount
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {formatToman(Object.values(multiPayerAmounts).reduce((a, b) => a + b, 0))} از{' '}
+                      {formatToman(amount)}
+                    </span>
+                  </div>
                 </div>
               )}
             </div>
@@ -762,20 +842,25 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                     { id: 'percentage', label: 'درصدی (٪)' },
                   ] as const
                 ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setSplitMethod(tab.id)}
-                    className={`min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
-                      splitMethod === tab.id
-                        ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setSplitMethod(tab.id);
+                        if (tab.id !== 'equal') {
+                          distributeSplitValues(tab.id, participantIds, amount);
+                        }
+                      }}
+                      className={`min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
+                        splitMethod === tab.id
+                          ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
 
               {splitMethod !== 'equal' && (
                 <div className="space-y-2.5 bg-slate-50 dark:bg-slate-800/50 p-3.5 rounded-2xl">
@@ -796,6 +881,20 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                       </div>
                     </div>
                   ))}
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-700 flex items-center justify-between text-xs tabular-nums">
+                    <span className="text-slate-500">
+                      {splitMethod === 'percentage' ? 'مجموع درصدها:' : 'مجموع سهم‌ها:'}
+                    </span>
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      {splitMethod === 'percentage'
+                        ? `${toPersianDigits(
+                            participantIds.reduce((acc, pid) => acc + (customSplitValues[pid] || 0), 0)
+                          )}٪ از ۱۰۰٪`
+                        : `${formatToman(
+                            participantIds.reduce((acc, pid) => acc + (customSplitValues[pid] || 0), 0)
+                          )} از ${formatToman(amount)}`}
+                    </span>
+                  </div>
                 </div>
               )}
             </div>
@@ -857,6 +956,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
               </button>
             </div>
           </form>
+          </CustomScrollArea>
         </div>
       )}
     </div>

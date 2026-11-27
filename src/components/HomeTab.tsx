@@ -85,14 +85,14 @@ export function HomeTab({
         aria-label="وضعیت مالی شما"
         className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-xs"
       >
-        <div className="flex items-center justify-between gap-4 mb-4">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-3 min-w-0">
             <MemberAvatar memberId={currentUser} size="lg" />
-            <div>
+            <div className="min-w-0">
               <span className="text-xs text-slate-500 dark:text-slate-400 block">
                 وضعیت شما در اتاق
               </span>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
                 {me.fullName}
               </h2>
             </div>
@@ -101,7 +101,7 @@ export function HomeTab({
           <button
             type="button"
             onClick={onOpenAddExpense}
-            className="min-h-[48px] px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-sm font-bold flex items-center gap-2 shadow-xs transition-colors whitespace-nowrap shrink-0"
+            className="min-h-[44px] sm:min-h-[48px] px-3.5 sm:px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
             <span>ثبت هزینه جدید</span>
@@ -149,16 +149,16 @@ export function HomeTab({
               return (
                 <div
                   key={`${t.from}-${t.to}`}
-                  className="flex items-center justify-between gap-3 py-2 px-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30"
+                  className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 px-3 rounded-xl bg-rose-50/70 dark:bg-rose-950/30"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <MemberAvatar memberId={t.to} size="sm" />
-                    <div className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
+                    <div className="text-sm font-medium text-slate-800 dark:text-slate-200 leading-snug">
                       پرداخت به <span className="font-bold">{target.fullName}</span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-sm font-bold text-rose-600 dark:text-rose-400 tabular-nums">
+                  <div className="flex items-center gap-2.5 mr-auto shrink-0">
+                    <span className="text-sm font-bold text-rose-600 dark:text-rose-400 tabular-nums whitespace-nowrap">
                       {formatToman(t.amount)}
                     </span>
                     <button
@@ -178,15 +178,15 @@ export function HomeTab({
               return (
                 <div
                   key={`${t.from}-${t.to}`}
-                  className="flex items-center justify-between gap-3 py-2 px-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"
+                  className="flex flex-wrap items-center justify-between gap-2.5 py-2.5 px-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <MemberAvatar memberId={t.from} size="sm" />
-                    <div className="text-sm font-medium text-slate-800 dark:text-slate-200 truncate">
+                    <div className="text-sm font-medium text-slate-800 dark:text-slate-200 leading-snug">
                       دریافت از <span className="font-bold">{debtor.fullName}</span>
                     </div>
                   </div>
-                  <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                  <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mr-auto shrink-0 whitespace-nowrap">
                     {formatToman(t.amount)}
                   </span>
                 </div>
@@ -261,10 +261,10 @@ export function HomeTab({
 
       {/* Low Stock Gentle Reminder Banner (if any low-stock items exist) */}
       {lowStockItems.length > 0 && (
-        <section className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 rounded-2xl p-4 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
-            <div className="text-sm text-slate-800 dark:text-slate-200">
+        <section className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
               <span className="font-bold">یادآوری انبار: </span>
               <span>
                 موجودی «{lowStockItems.map((i) => i.name).join('، ')}» رو به اتمام است.
@@ -274,9 +274,9 @@ export function HomeTab({
           <button
             type="button"
             onClick={() => onNavigateTab('inventory')}
-            className="min-h-[40px] px-3 py-1.5 text-xs font-bold text-amber-800 dark:text-amber-300 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 rounded-xl whitespace-nowrap shrink-0 hover:bg-amber-100/50 transition-colors"
+            className="min-h-[40px] px-3.5 py-1.5 text-xs font-bold text-amber-800 dark:text-amber-300 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 rounded-xl whitespace-nowrap shrink-0 self-start sm:self-center hover:bg-amber-100/50 transition-colors"
           >
-            لیست خرید
+            مشاهده لیست خرید
           </button>
         </section>
       )}
@@ -318,6 +318,16 @@ export function HomeTab({
           </div>
         )}
       </section>
+
+      {/* Floating (+) Quick-Add Button */}
+      <button
+        type="button"
+        onClick={onOpenAddExpense}
+        aria-label="افزودن سریع هزینه"
+        className="fixed bottom-20 left-5 z-30 w-14 h-14 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white shadow-lg shadow-teal-600/25 flex items-center justify-center active:scale-95 transition-all"
+      >
+        <Plus className="w-6 h-6" />
+      </button>
     </div>
   );
 }

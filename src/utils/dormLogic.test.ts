@@ -11,6 +11,8 @@ import {
   calculateCategoryBreakdown,
   buildWeeklyBalanceNotificationPayload,
   buildLowStockNotificationPayload,
+  normalizePersianText,
+  computeScrollbarMetrics,
 } from './dormLogic';
 import { Expense, InventoryItem, Settlement } from '../types';
 
@@ -160,4 +162,21 @@ test('Balance calculation, debt simplification, and category pie breakdown', () 
   assert.ok(lowStockNotif.title.includes('۱ قلم'));
   assert.ok(lowStockNotif.body.includes('تخم‌مرغ محلی'));
 });
+
+test('Persian text normalization and custom scrollbar thumb metrics', () => {
+  assert.equal(normalizePersianText('پنير كاله'), 'پنیر کاله');
+  assert.equal(normalizePersianText('۱۴۰۵'), '1405');
+
+  const notScrollable = computeScrollbarMetrics(0, 600, 600, 500);
+  assert.equal(notScrollable.isScrollable, false);
+
+  const midScroll = computeScrollbarMetrics(500, 1500, 500, 400);
+  assert.equal(midScroll.isScrollable, true);
+  assert.equal(midScroll.thumbHeight, Math.round((500 / 1500) * 400));
+  assert.equal(midScroll.thumbTop, Math.round(0.5 * (400 - midScroll.thumbHeight)));
+
+  const bottomScroll = computeScrollbarMetrics(1200, 1500, 500, 400);
+  assert.equal(bottomScroll.thumbTop, 400 - bottomScroll.thumbHeight);
+});
+
 

@@ -10,6 +10,8 @@ import {
   Package,
   X,
   AlertTriangle,
+  Edit3,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
   InventoryCategory,
@@ -22,12 +24,20 @@ import {
 import {
   getMemberById,
   MEMBERS,
+  normalizePersianText,
   toPersianDigits,
 } from '../utils/dormLogic';
 import { ConfirmDialog, PersianNumberInput } from './SharedUI';
+import { CustomScrollArea } from './ScrollIndicator';
 
 const INVENTORY_CATEGORIES: InventoryCategory[] = ['خوراکی', 'نظافت', 'وسایل', 'سایر'];
 const INVENTORY_UNITS: InventoryUnit[] = ['عدد', 'بسته', 'کیلو', 'لیتر'];
+
+interface LinkedInventoryExpenseInfo {
+  amount: number;
+  payerId: MemberId;
+  participantIds: MemberId[];
+}
 
 interface InventoryTabProps {
   currentUser: MemberId;
@@ -36,16 +46,21 @@ interface InventoryTabProps {
   onAdjustQuantity: (
     itemId: string,
     delta: number,
-    expenseInfo?: { amount: number; payerId: MemberId }
+    expenseInfo?: LinkedInventoryExpenseInfo
   ) => void;
   onAddInventoryItem: (
     item: Omit<InventoryItem, 'id' | 'updatedAt'>,
-    expenseInfo?: { amount: number; payerId: MemberId }
+    expenseInfo?: LinkedInventoryExpenseInfo
+  ) => void;
+  onUpdateInventoryItem: (
+    itemId: string,
+    updates: Omit<InventoryItem, 'id' | 'updatedAt'>
   ) => void;
   onDeleteInventoryItem: (itemId: string) => void;
   onAddShoppingItem: (name: string, quantityText: string) => void;
   onToggleShoppingItem: (id: string) => void;
   onDeleteShoppingItem: (id: string) => void;
+  onClearCheckedShoppingItems: () => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -55,10 +70,12 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   shoppingList,
   onAdjustQuantity,
   onAddInventoryItem,
+  onUpdateInventoryItem,
   onDeleteInventoryItem,
   onAddShoppingItem,
   onToggleShoppingItem,
   onDeleteShoppingItem,
+  onClearCheckedShoppingItems,
   onShowToast,
 }) => {
   const [subView, setSubView] = useState<'inventory' | 'shopping'>('inventory');
@@ -66,9 +83,11 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<InventoryCategory | 'all'>('all');
   const [onlyLowStock, setOnlyLowStock] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [previewPhoto, setPreviewPhoto] = useState<{ name: string; url: string } | null>(null);
 
-  // Add item modal state
+  // Add / Edit item modal state
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [category, setCategory] = useState<InventoryCategory>('خوراکی');
   const [quantity, setQuantity] = useState<number>(1);
@@ -77,9 +96,14 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   const [ownership, setOwnership] = useState<OwnershipType>('مشترک');
   const [ownerId, setOwnerId] = useState<MemberId>(currentUser);
   const [note, setNote] = useState('');
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
   const [recordAsExpense, setRecordAsExpense] = useState(false);
   const [expenseAmount, setExpenseAmount] = useState<number>(0);
   const [expensePayerId, setExpensePayerId] = useState<MemberId>(currentUser);
+  const [expenseParticipants, setExpenseParticipants] = useState<MemberId[]>(
+    MEMBERS.map((m) => m.id)
+  );
+  const [itemFormError, setItemFormError] = useState<string | null>(null);
 
   // Restock modal state
   const [restockItem, setRestockItem] = useState<InventoryItem | null>(null);
@@ -87,16 +111,21 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   const [restockAsExpense, setRestockAsExpense] = useState(false);
   const [restockCost, setRestockCost] = useState<number>(0);
   const [restockPayer, setRestockPayer] = useState<MemberId>(currentUser);
+  const [restockParticipants, setRestockParticipants] = useState<MemberId[]>(
+    MEMBERS.map((m) => m.id)
+  );
+  const [restockError, setRestockError] = useState<string | null>(null);
 
   // Manual shopping item input
   const [newShopName, setNewShopName] = useState('');
   const [newShopQty, setNewShopQty] = useState('۱ عدد');
 
+  const normalizedQuery = normalizePersianText(searchQuery);
   const filteredItems = inventory.filter((item) => {
     const matchesSearch =
-      !searchQuery.trim() ||
-      item.name.includes(searchQuery.trim()) ||
-      (item.note && item.note.includes(searchQuery.trim()));
+      !normalizedQuery ||
+      normalizePersianText(item.name).includes(normalizedQuery) ||
+      (item.note && normalizePersianText(item.note).includes(normalizedQuery));
     const matchesCat = selectedCategory === 'all' || item.category === selectedCategory;
     const isLow = item.quantity <= item.minThreshold;
     const matchesLow = !onlyLowStock || isLow;
@@ -104,48 +133,154 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   });
 
   const lowStockInventory = inventory.filter((i) => i.quantity <= i.minThreshold);
+  const checkedShoppingCount = shoppingList.filter((s) => s.checked).length;
 
-  const handleCreateItem = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-
-    const shouldCreateExpense = ownership === 'مشترک' && recordAsExpense && expenseAmount > 0;
-    onAddInventoryItem(
-      {
-        name: name.trim(),
-        category,
-        quantity,
-        unit,
-        minThreshold,
-        ownership,
-        ownerId: ownership === 'شخصی' ? ownerId : undefined,
-        note: note.trim() || undefined,
-      },
-      shouldCreateExpense ? { amount: expenseAmount, payerId: expensePayerId } : undefined
-    );
-
+  const resetAddForm = () => {
+    setEditingItemId(null);
     setName('');
+    setCategory('خوراکی');
     setQuantity(1);
+    setUnit('عدد');
     setMinThreshold(1);
+    setOwnership('مشترک');
+    setOwnerId(currentUser);
     setNote('');
+    setPhotoDataUrl(undefined);
     setRecordAsExpense(false);
     setExpenseAmount(0);
+    setExpensePayerId(currentUser);
+    setExpenseParticipants(MEMBERS.map((m) => m.id));
+    setItemFormError(null);
+  };
+
+  const openEditItem = (item: InventoryItem) => {
+    setEditingItemId(item.id);
+    setName(item.name);
+    setCategory(item.category);
+    setQuantity(item.quantity);
+    setUnit(item.unit);
+    setMinThreshold(item.minThreshold);
+    setOwnership(item.ownership);
+    setOwnerId(item.ownerId || currentUser);
+    setNote(item.note || '');
+    setPhotoDataUrl(item.photoDataUrl);
+    setRecordAsExpense(false);
+    setExpenseAmount(0);
+    setItemFormError(null);
+    setIsAddOpen(true);
+  };
+
+  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPhotoDataUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const toggleParticipant = (
+    id: MemberId,
+    setter: React.Dispatch<React.SetStateAction<MemberId[]>>
+  ) => {
+    setter((prev) =>
+      prev.includes(id)
+        ? prev.length > 1
+          ? prev.filter((p) => p !== id)
+          : prev
+        : [...prev, id]
+    );
+  };
+
+  const handleSaveItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    setItemFormError(null);
+    if (!name.trim()) {
+      setItemFormError('لطفاً نام کالا را وارد کنید.');
+      return;
+    }
+
+    if (!editingItemId && ownership === 'مشترک' && recordAsExpense) {
+      if (expenseAmount <= 0) {
+        setItemFormError('برای ثبت به‌عنوان هزینه، مبلغ خرید باید بیشتر از صفر تومان باشد.');
+        return;
+      }
+      if (expenseParticipants.length === 0) {
+        setItemFormError('حداقل یک نفر را به‌عنوان شریک در هزینه انتخاب کنید.');
+        return;
+      }
+    }
+
+    const payload: Omit<InventoryItem, 'id' | 'updatedAt'> = {
+      name: name.trim(),
+      category,
+      quantity,
+      unit,
+      minThreshold,
+      ownership,
+      ownerId: ownership === 'شخصی' ? ownerId : undefined,
+      note: note.trim() || undefined,
+      photoDataUrl,
+    };
+
+    if (editingItemId) {
+      onUpdateInventoryItem(editingItemId, payload);
+    } else {
+      const shouldCreateExpense = ownership === 'مشترک' && recordAsExpense && expenseAmount > 0;
+      onAddInventoryItem(
+        payload,
+        shouldCreateExpense
+          ? {
+              amount: expenseAmount,
+              payerId: expensePayerId,
+              participantIds: expenseParticipants,
+            }
+          : undefined
+      );
+    }
+
+    resetAddForm();
     setIsAddOpen(false);
   };
 
   const handleConfirmRestock = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!restockItem || restockDelta <= 0) return;
+    setRestockError(null);
+    if (!restockItem || restockDelta <= 0) {
+      setRestockError('مقدار افزایش موجودی باید بیشتر از صفر باشد.');
+      return;
+    }
+    if (restockItem.ownership === 'مشترک' && restockAsExpense) {
+      if (restockCost <= 0) {
+        setRestockError('برای ثبت به‌عنوان هزینه، مبلغ خرید را وارد کنید.');
+        return;
+      }
+      if (restockParticipants.length === 0) {
+        setRestockError('حداقل یک نفر باید در این هزینه سهیم باشد.');
+        return;
+      }
+    }
+
     const shouldCreateExpense =
       restockItem.ownership === 'مشترک' && restockAsExpense && restockCost > 0;
     onAdjustQuantity(
       restockItem.id,
       restockDelta,
-      shouldCreateExpense ? { amount: restockCost, payerId: restockPayer } : undefined
+      shouldCreateExpense
+        ? {
+            amount: restockCost,
+            payerId: restockPayer,
+            participantIds: restockParticipants,
+          }
+        : undefined
     );
     setRestockItem(null);
     setRestockDelta(1);
     setRestockCost(0);
+    setRestockError(null);
   };
 
   const handleShareShoppingList = async () => {
@@ -217,7 +352,10 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => setIsAddOpen(true)}
+              onClick={() => {
+                resetAddForm();
+                setIsAddOpen(true);
+              }}
               className="min-h-[48px] px-4 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
@@ -281,49 +419,70 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className="p-4 sm:p-5 flex items-center justify-between gap-3"
+                    className={`p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 ${
+                      isLow ? 'bg-amber-50/35 dark:bg-amber-950/10' : ''
+                    }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-base font-bold text-slate-900 dark:text-slate-100">
-                          {item.name}
-                        </span>
-                        {isLow && (
-                          <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                            · کم‌موجود
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      {item.photoDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewPhoto({ name: item.name, url: item.photoDataUrl! })
+                          }
+                          aria-label={`مشاهده تصویر ${item.name}`}
+                          className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0"
+                        >
+                          <img
+                            src={item.photoDataUrl}
+                            alt={item.name}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-base font-bold text-slate-900 dark:text-slate-100">
+                            {item.name}
                           </span>
+                          {isLow && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+                              کم‌موجود
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
+                          <span>{item.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {item.ownership === 'مشترک'
+                              ? 'مشترک اتاق'
+                              : `شخصی (${getMemberById(item.ownerId || 'hakim').fullName})`}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            حداقل: {toPersianDigits(item.minThreshold)} {item.unit}
+                          </span>
+                        </div>
+                        {item.note && (
+                          <div className="text-xs text-slate-400 mt-1">{item.note}</div>
                         )}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
-                        <span>{item.category}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          {item.ownership === 'مشترک'
-                            ? 'مشترک اتاق'
-                            : `شخصی (${getMemberById(item.ownerId || 'hakim').fullName})`}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>
-                          حداقل: {toPersianDigits(item.minThreshold)} {item.unit}
-                        </span>
-                      </div>
-                      {item.note && (
-                        <div className="text-xs text-slate-400 mt-1">{item.note}</div>
-                      )}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 sm:gap-2 mr-auto shrink-0">
                       <button
                         type="button"
                         onClick={() => onAdjustQuantity(item.id, -1)}
                         disabled={item.quantity <= 0}
                         aria-label={`کاهش موجودی ${item.name}`}
-                        className="w-11 h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-40"
+                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-40"
                       >
                         <Minus className="w-4 h-4" />
                       </button>
 
-                      <div className="min-w-[68px] text-center">
+                      <div className="min-w-[58px] sm:min-w-[66px] text-center">
                         <div
                           className={`text-base font-bold tabular-nums ${
                             isLow
@@ -344,21 +503,33 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                             setRestockDelta(1);
                             setRestockAsExpense(false);
                             setRestockCost(0);
+                            setRestockPayer(currentUser);
+                            setRestockParticipants(MEMBERS.map((m) => m.id));
+                            setRestockError(null);
                           } else {
                             onAdjustQuantity(item.id, 1);
                           }
                         }}
                         aria-label={`افزایش موجودی ${item.name}`}
-                        className="w-11 h-11 rounded-xl bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center"
+                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center"
                       >
                         <Plus className="w-4 h-4" />
                       </button>
 
                       <button
                         type="button"
+                        onClick={() => openEditItem(item)}
+                        aria-label={`ویرایش ${item.name}`}
+                        className="w-9 h-10 rounded-xl text-slate-400 hover:text-teal-600 flex items-center justify-center"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => setDeleteTargetId(item.id)}
                         aria-label={`حذف ${item.name}`}
-                        className="w-9 h-11 rounded-xl text-slate-400 hover:text-rose-600 flex items-center justify-center"
+                        className="w-9 h-10 rounded-xl text-slate-400 hover:text-rose-600 flex items-center justify-center"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -417,9 +588,13 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                       onClick={() => {
                         setRestockItem(item);
                         setRestockDelta(Math.max(1, item.minThreshold - item.quantity + 1));
-                        setRestockAsExpense(true);
+                        setRestockAsExpense(item.ownership === 'مشترک');
+                        setRestockCost(0);
+                        setRestockPayer(currentUser);
+                        setRestockParticipants(MEMBERS.map((m) => m.id));
+                        setRestockError(null);
                       }}
-                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 text-xs font-bold"
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 text-xs font-bold shrink-0"
                     >
                       خریداری شد (+شارژ)
                     </button>
@@ -430,9 +605,20 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
           </section>
 
           <section className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              اقلام دستی لیست خرید
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                اقلام دستی لیست خرید
+              </h3>
+              {checkedShoppingCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearCheckedShoppingItems}
+                  className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline"
+                >
+                  پاک‌سازی تیک‌خورده‌ها ({toPersianDigits(checkedShoppingCount)})
+                </button>
+              )}
+            </div>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -520,30 +706,75 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
         onCancel={() => setDeleteTargetId(null)}
       />
 
-      {/* Restock Modal with "ثبت به‌عنوان هزینه" toggle */}
+      {/* Photo Preview Lightbox */}
+      {previewPhoto && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`تصویر ${previewPhoto.name}`}
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewPhoto(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 p-4 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                {previewPhoto.name}
+              </h3>
+              <button
+                type="button"
+                aria-label="بستن پیش‌نمایش تصویر"
+                onClick={() => setPreviewPhoto(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={previewPhoto.url}
+              alt={previewPhoto.name}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[65vh] object-contain rounded-2xl bg-slate-50 dark:bg-slate-800"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Restock Modal with "ثبت به‌عنوان هزینه" toggle & participants */}
       {restockItem && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="افزایش موجودی انبار"
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <form
-            onSubmit={handleConfirmRestock}
-            className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4"
+          <CustomScrollArea
+            indicatorId="inventory-restock"
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[90vh]"
+            contentClassName="p-6"
           >
+          <form onSubmit={handleConfirmRestock} noValidate className="space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 شارژ موجودی «{restockItem.name}»
               </h3>
               <button
                 type="button"
+                aria-label="بستن فرم شارژ"
                 onClick={() => setRestockItem(null)}
                 className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {restockError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-600 dark:text-rose-300">
+                {restockError}
+              </div>
+            )}
 
             <PersianNumberInput
               label={`مقدار اضافه‌شده (${restockItem.unit})`}
@@ -591,6 +822,30 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                         ))}
                       </select>
                     </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                        افراد شریک در این هزینه ({toPersianDigits(restockParticipants.length)} نفر)
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {MEMBERS.map((m) => {
+                          const active = restockParticipants.includes(m.id);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => toggleParticipant(m.id, setRestockParticipants)}
+                              className={`min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-medium border transition-colors ${
+                                active
+                                  ? 'bg-teal-600 text-white border-teal-600'
+                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {m.fullName}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
@@ -612,27 +867,31 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
               </button>
             </div>
           </form>
+          </CustomScrollArea>
         </div>
       )}
 
-      {/* Add New Inventory Item Modal */}
+      {/* Add / Edit Inventory Item Modal */}
       {isAddOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="افزودن کالای جدید به انبار"
+          aria-label={editingItemId ? 'ویرایش کالای انبار' : 'افزودن کالای جدید به انبار'}
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <form
-            onSubmit={handleCreateItem}
-            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 max-h-[90vh] overflow-y-auto space-y-4"
+          <CustomScrollArea
+            indicatorId="inventory-form"
+            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[90vh]"
+            contentClassName="p-6"
           >
+          <form onSubmit={handleSaveItem} noValidate className="space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
-                افزودن کالا به انبار
+                {editingItemId ? 'ویرایش کالای انبار' : 'افزودن کالا به انبار'}
               </h3>
               <button
                 type="button"
+                aria-label="بستن فرم کالا"
                 onClick={() => setIsAddOpen(false)}
                 className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
               >
@@ -640,13 +899,18 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
               </button>
             </div>
 
+            {itemFormError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-600 dark:text-rose-300">
+                {itemFormError}
+              </div>
+            )}
+
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
                 نام کالا
               </label>
               <input
                 type="text"
-                required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="مثلاً: تخم‌مرغ، مایع دستشویی..."
@@ -745,7 +1009,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                   ))}
                 </select>
               </div>
-            ) : (
+            ) : !editingItemId ? (
               <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 space-y-3">
                 <label className="flex items-center justify-between cursor-pointer">
                   <span className="text-sm font-bold text-slate-800 dark:text-slate-200">
@@ -782,30 +1046,90 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                         ))}
                       </select>
                     </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
+                        افراد شریک در این هزینه ({toPersianDigits(expenseParticipants.length)} نفر)
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {MEMBERS.map((m) => {
+                          const active = expenseParticipants.includes(m.id);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => toggleParticipant(m.id, setExpenseParticipants)}
+                              className={`min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-medium border transition-colors ${
+                                active
+                                  ? 'bg-teal-600 text-white border-teal-600'
+                                  : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              {m.fullName}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>
-            )}
+            ) : null}
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                توضیح یا محل نگهداری (اختیاری)
-              </label>
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="مثلاً: طبقه بالای یخچال"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  توضیح یا محل نگهداری (اختیاری)
+                </label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="مثلاً: طبقه بالای یخچال"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  تصویر کالا (اختیاری)
+                </label>
+                <label className="w-full min-h-[44px] px-3.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 flex items-center justify-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer hover:border-teal-500">
+                  <ImageIcon className="w-4 h-4" />
+                  <span>{photoDataUrl ? 'تصویر انتخاب شد (تغییر)' : 'انتخاب عکس کالا'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
             </div>
+
+            {photoDataUrl && (
+              <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+                <img
+                  src={photoDataUrl}
+                  alt="پیش‌نمایش کالا"
+                  referrerPolicy="no-referrer"
+                  className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPhotoDataUrl(undefined)}
+                  className="text-xs font-bold text-rose-600 dark:text-rose-400 px-2 py-1"
+                >
+                  حذف تصویر
+                </button>
+              </div>
+            )}
 
             <div className="flex gap-3 pt-2">
               <button
                 type="submit"
                 className="flex-1 min-h-[48px] rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm"
               >
-                ذخیره در انبار
+                {editingItemId ? 'ذخیره تغییرات' : 'ذخیره در انبار'}
               </button>
               <button
                 type="button"
@@ -816,6 +1140,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
               </button>
             </div>
           </form>
+          </CustomScrollArea>
         </div>
       )}
     </div>

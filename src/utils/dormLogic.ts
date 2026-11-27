@@ -533,3 +533,52 @@ export function buildLowStockNotificationPayload(
   };
 }
 
+/**
+ * Normalizes Persian/Arabic characters (ي->ی, ك->ک, Persian/Arabic digits) for reliable search
+ */
+export function normalizePersianText(input: string): string {
+  return toEnglishDigits(input)
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/‌/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Pure calculation for the thin custom overlay scrollbar thumb size & offset
+ */
+export function computeScrollbarMetrics(
+  scrollTop: number,
+  scrollHeight: number,
+  clientHeight: number,
+  trackHeight: number,
+  minThumbHeight = 28
+): {
+  isScrollable: boolean;
+  thumbHeight: number;
+  thumbTop: number;
+} {
+  const maxScroll = scrollHeight - clientHeight;
+  if (maxScroll <= 2 || scrollHeight <= 0 || clientHeight <= 0 || trackHeight <= 0) {
+    return { isScrollable: false, thumbHeight: 0, thumbTop: 0 };
+  }
+
+  const ratio = Math.min(1, clientHeight / scrollHeight);
+  const thumbHeight = Math.min(
+    trackHeight,
+    Math.max(minThumbHeight, Math.round(ratio * trackHeight))
+  );
+  const clampedScrollTop = Math.max(0, Math.min(maxScroll, scrollTop));
+  const progress = clampedScrollTop / maxScroll;
+  const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
+  const thumbTop = Math.round(progress * maxThumbTop);
+
+  return {
+    isScrollable: true,
+    thumbHeight,
+    thumbTop,
+  };
+}
+
+

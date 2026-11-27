@@ -45,6 +45,7 @@ import {
 } from '../utils/dormLogic';
 import { DEFAULT_TODAY_JALALI } from '../utils/seedData';
 import { JalaliDatePicker, MemberAvatar, PersianNumberInput } from './SharedUI';
+import { CustomScrollArea } from './ScrollIndicator';
 
 interface SettlementTabProps {
   currentUser: MemberId;
@@ -106,6 +107,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
   const [payAmount, setPayAmount] = useState<number>(prefillTransfer?.amount || 0);
   const [payDate, setPayDate] = useState<JalaliDate>(DEFAULT_TODAY_JALALI);
   const [payNote, setPayNote] = useState<string>('');
+  const [payError, setPayError] = useState<string | null>(null);
 
   React.useEffect(() => {
     if (prefillTransfer) {
@@ -203,7 +205,15 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
 
   const handlePaymentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (payAmount <= 0 || fromMember === toMember) return;
+    setPayError(null);
+    if (fromMember === toMember) {
+      setPayError('پرداخت‌کننده و دریافت‌کننده نمی‌توانند یک نفر باشند.');
+      return;
+    }
+    if (payAmount <= 0) {
+      setPayError('لطفاً مبلغ پرداختی بیشتر از صفر تومان وارد کنید.');
+      return;
+    }
     onRecordSettlement({
       fromMemberId: fromMember,
       toMemberId: toMember,
@@ -214,6 +224,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
     setIsPaymentModalOpen(false);
     setPayAmount(0);
     setPayNote('');
+    setPayError(null);
     if (onClearPrefill) onClearPrefill();
   };
 
@@ -1077,7 +1088,11 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
           aria-label="ریز حساب دو نفر"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
-          <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 max-h-[90vh] overflow-y-auto space-y-5">
+          <CustomScrollArea
+            indicatorId="pairwise-modal"
+            className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[90vh]"
+            contentClassName="p-6 space-y-5"
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                 ریز تراکنش‌های بین دو نفر
@@ -1148,7 +1163,11 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                   )}
                 </div>
 
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">
+                <CustomScrollArea
+                  indicatorId="pairwise-list"
+                  className="max-h-64"
+                  contentClassName="divide-y divide-slate-100 dark:divide-slate-800"
+                >
                   {pairwiseEntries.map((entry) => (
                     <div
                       key={entry.id}
@@ -1168,10 +1187,10 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                       </span>
                     </div>
                   ))}
-                </div>
+                </CustomScrollArea>
               </>
             )}
-          </div>
+          </CustomScrollArea>
         </div>
       )}
 
@@ -1183,9 +1202,15 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
           aria-label="ثبت پرداخت تسویه"
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
+          <CustomScrollArea
+            indicatorId="payment-modal"
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 max-h-[92vh]"
+            contentClassName="p-6"
+          >
           <form
             onSubmit={handlePaymentSubmit}
-            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-4"
+            noValidate
+            className="space-y-4"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -1193,8 +1218,10 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
               </h3>
               <button
                 type="button"
+                aria-label="بستن فرم تسویه"
                 onClick={() => {
                   setIsPaymentModalOpen(false);
+                  setPayError(null);
                   if (onClearPrefill) onClearPrefill();
                 }}
                 className="w-9 h-9 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center"
@@ -1202,6 +1229,12 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {payError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-bold text-rose-600 dark:text-rose-300">
+                {payError}
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
@@ -1278,6 +1311,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
               </button>
             </div>
           </form>
+          </CustomScrollArea>
         </div>
       )}
     </div>

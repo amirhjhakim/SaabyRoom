@@ -1,35 +1,68 @@
-# HamOtaghi (هم‌اتاقی) — 5-Person Dorm Room Expense, Inventory & Reports Manager
+# Saaby Room (هم‌اتاقی)
 
-A clean, RTL Persian (Farsi) mobile-first web application built for managing shared expenses, pantry/storage inventory, financial reports, and simplified debt settlement among 5 dorm roommates:
+A Persian (Farsi), RTL-first web application for managing shared expenses, inventory, reports, and settlements for a five-person dorm room.
 
-- **امیرحسین حکیم‌الهی** (`hakim`)
-- **سیدیاسین مرزانی** (`marzani`)
-- **امیرحسین محیطی** (`mohiti`)
-- **مجتبی صداقت** (`sedaghat`)
-- **جلال‌الدین واحدی** (`vahedi`)
+## Features
 
-## Key Features
-1. **Persian (Farsi) & RTL Support**: Locally bundled `Vazirmatn` font, full Persian digit conversion (`۰۱۲۳۴۵۶۷۸۹`), Toman currency formatting (`۱٬۲۵۰٬۰۰۰ تومان`), and a Jalali (Shamsi) calendar date picker starting on Saturday.
-2. **خانه (Home)**: Personal net balance card (creditor in green, debtor in red, or settled), direct settlement actions, monthly summary cards, low-stock count, and recent activity feed.
-3. **هزینه‌ها (Expenses)**: Multi-payer or single-payer expenses, equal/custom/percentage split validation, Jalali monthly grouping, search & member/category filters, receipt image attachment, and recurring monthly expenses.
-4. **انبار (Inventory & Shopping List)**: Shared vs. personal ownership, quick `+` / `−` quantity adjustment buttons, automatic low-stock badge («کم‌موجود»), «ثبت به‌عنوان هزینه» toggle linking shared restocks directly to expenses, and a smart shopping list with plain-text export for Telegram/WhatsApp.
-5. **گزارشات (Reports)**: Interactive SVG pie/donut chart breaking down expenses by category (خوراکی، قبض، نظافت، وسایل، سایر) and a comparative member debt/credit bar chart showing each person's net balance and total paid vs. share.
-6. **تسویه‌حساب (Settlement)**: Debt simplification algorithm minimizing the number of transfers, pairwise transaction history between any two roommates, settlement payment recording, month archiving, and text summary sharing.
+- Persian interface, RTL layout, Persian digits, Toman formatting, and Jalali dates
+- Shared and individual expenses with equal, custom, and percentage-based splits
+- Inventory, low-stock tracking, and a shared shopping list
+- Financial reports and member balance summaries
+- Simplified debt settlement and payment history
+- Local persistence with optional server-based real-time synchronization
 
-## Running Locally
+## Requirements
+
+- Node.js 22 or newer
+- npm
+
+## Getting started
 
 ```bash
 npm install
 npm run dev
 ```
 
-The app runs on `http://localhost:3000`. To run the unit tests for Persian digit formatting, expense splitting, and debt simplification:
+The development server starts at `http://localhost:3000`.
+
+## Available scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Start the development server |
+| `npm run build` | Create a production build |
+| `npm run preview` | Preview the production build |
+| `npm run lint` | Run the TypeScript check |
+| `npm test` | Run the unit tests |
+| `npm run clean` | Remove generated build/runtime artifacts |
+
+## Tests
 
 ```bash
-npx --yes tsx --test src/utils/finance.test.ts
+npm test
 ```
 
-## Configuring Firebase (Optional Real-Time Sync)
-By default, the app works offline immediately with persistent `localStorage` and pre-populated seed data for all 5 members. To enable Firebase Firestore real-time sync across devices:
-1. Create a Firebase project in the Firebase Console and enable **Anonymous Authentication** and **Cloud Firestore**.
-2. Add your Firebase Web configuration to `firebase-applet-config.json` in the project root.
+## Server and data
+
+The Express server provides room-state REST and Server-Sent Events endpoints. Runtime state is stored under `data/`, which is intentionally excluded from version control.
+
+The app can run locally without external credentials. Keep real secrets in a local `.env` file and never commit them. Use `.env.example` as a template when environment variables are needed.
+
+## Project structure
+
+```text
+saaby-room/
+├── src/
+│   ├── components/   # UI tabs and shared components
+│   ├── utils/        # Domain logic, seed data, sync hook, and tests
+│   ├── App.tsx       # Main application
+│   ├── index.css     # Global styles
+│   ├── main.tsx      # React entry point
+│   └── types.ts      # Shared TypeScript types
+├── index.html
+├── server.ts         # Express server and API
+├── vite.config.ts
+├── tsconfig.json
+├── package.json
+└── README.md
+```

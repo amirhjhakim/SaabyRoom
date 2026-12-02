@@ -19,9 +19,9 @@ export interface SyncedRoomState {
 }
 
 const CLIENT_ID = `client-${Math.random().toString(36).slice(2, 10)}-${Date.now()}`;
-const PENDING_SYNC_KEY = 'hamotaghi_pending_sync_v1';
-const LAST_SYNC_TS_KEY = 'hamotaghi_last_sync_ts_v1';
-const CHANNEL_NAME = 'hamotaghi_room_sync_v1';
+const PENDING_SYNC_KEY = 'hamotaghi_pending_sync_v2';
+const LAST_SYNC_TS_KEY = 'hamotaghi_last_sync_ts_v2';
+const CHANNEL_NAME = 'hamotaghi_room_sync_v2';
 
 /**
  * Real-time & offline-first synchronization hook.

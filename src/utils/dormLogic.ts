@@ -1,4 +1,5 @@
 import {
+  ActivityLog,
   JalaliDate,
   ExpenseCategory,
   Expense,
@@ -580,5 +581,293 @@ export function computeScrollbarMetrics(
     thumbTop,
   };
 }
+
+const GREGORIAN_SHORT_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const JALALI_BREAKS = [
+  -61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097,
+  2192, 2262, 2324, 2394, 2456, 3178,
+];
+
+function divInt(a: number, b: number): number {
+  return ~~(a / b);
+}
+
+function modInt(a: number, b: number): number {
+  return a - ~~(a / b) * b;
+}
+
+/**
+ * Exact astronomical Jalali year calibration (Kazimierz Borkowski / jalaali-js)
+ * Matches the official Iranian solar calendar (e.g. 1403 leap, Nowruz 1405 = Mar 21, 2026)
+ */
+function jalCal(jy: number): { leap: number; gy: number; march: number } {
+  const bl = JALALI_BREAKS.length;
+  const gy = jy + 621;
+  let leapJ = -14;
+  let jp = JALALI_BREAKS[0];
+  let jm = 0;
+  let jump = 0;
+
+  for (let i = 1; i < bl; i += 1) {
+    jm = JALALI_BREAKS[i];
+    jump = jm - jp;
+    if (jy < jm) break;
+    leapJ = leapJ + divInt(jump, 33) * 8 + divInt(modInt(jump, 33), 4);
+    jp = jm;
+  }
+
+  let n = jy - jp;
+  leapJ = leapJ + divInt(n, 33) * 8 + divInt(modInt(n, 33) + 3, 4);
+  if (modInt(jump, 33) === 4 && jump - n === 4) {
+    leapJ += 1;
+  }
+
+  const leapG = divInt(gy, 4) - divInt((divInt(gy, 100) + 1) * 3, 4) - 150;
+  const march = 20 + leapJ - leapG;
+
+  if (jump - n < 6) {
+    n = n - jump + divInt(jump + 4, 33) * 33;
+  }
+  let leap = modInt(modInt(n + 1, 33) - 1, 4);
+  if (leap === -1) {
+    leap = 4;
+  }
+
+  return { leap, gy, march };
+}
+
+function gregorianToJdn(gy: number, gm: number, gd: number): number {
+  let d =
+    divInt((gy + divInt(gm - 8, 6) + 100100) * 1461, 4) +
+    divInt(153 * modInt(gm + 9, 12) + 2, 5) +
+    gd -
+    34840408;
+  d = d - divInt(divInt(gy + 100100 + divInt(gm - 8, 6), 100) * 3, 4) + 752;
+  return d;
+}
+
+function jdnToGregorian(jdn: number): { gy: number; gm: number; gd: number } {
+  let j = 4 * jdn + 139361631;
+  j = j + divInt(divInt(4 * jdn + 183187720, 146097) * 3, 4) * 4 - 3908;
+  const i = divInt(modInt(j, 1461), 4) * 5 + 308;
+  const gd = divInt(modInt(i, 153), 5) + 1;
+  const gm = modInt(divInt(i, 153), 12) + 1;
+  const gy = divInt(j, 1461) - 100100 + divInt(8 - gm, 6);
+  return { gy, gm, gd };
+}
+
+function jalaliToJdn(jy: number, jm: number, jd: number): number {
+  const r = jalCal(jy);
+  return (
+    gregorianToJdn(r.gy, 3, r.march) +
+    (jm - 1) * 31 -
+    divInt(jm, 7) * (jm - 7) +
+    jd -
+    1
+  );
+}
+
+function jdnToJalali(jdn: number): JalaliDate {
+  const gy = jdnToGregorian(jdn).gy;
+  let jy = gy - 621;
+  const r = jalCal(jy);
+  const jdn1f = gregorianToJdn(gy, 3, r.march);
+  let k = jdn - jdn1f;
+
+  if (k >= 0) {
+    if (k <= 185) {
+      const jm = 1 + divInt(k, 31);
+      const jd = modInt(k, 31) + 1;
+      return { year: jy, month: jm, day: jd };
+    }
+    k -= 186;
+  } else {
+    jy -= 1;
+    k += 179;
+    if (r.leap === 1) k += 1;
+  }
+
+  const jm = 7 + divInt(k, 30);
+  const jd = modInt(k, 30) + 1;
+  return { year: jy, month: jm, day: jd };
+}
+
+/**
+ * Exact Jalali (Shamsi) to Gregorian conversion
+ */
+export function jalaliToGregorian(
+  jy: number,
+  jm: number,
+  jd: number
+): { gy: number; gm: number; gd: number } {
+  return jdnToGregorian(jalaliToJdn(jy, jm, jd));
+}
+
+/**
+ * Exact Gregorian to Jalali (Shamsi) conversion
+ */
+export function gregorianToJalali(
+  gy: number,
+  gm: number,
+  gd: number
+): JalaliDate {
+  return jdnToJalali(gregorianToJdn(gy, gm, gd));
+}
+
+/**
+ * Returns today's exact Jalali date
+ */
+export function getTodayJalali(now: Date = new Date()): JalaliDate {
+  return gregorianToJalali(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    now.getDate()
+  );
+}
+
+/**
+ * Returns weekday index for the 1st day of a Jalali month: 0 = Saturday (شنبه) ... 6 = Friday (جمعه)
+ */
+export function getJalaliMonthStartWeekday(jy: number, jm: number): number {
+  const { gy, gm, gd } = jalaliToGregorian(jy, jm, 1);
+  const jsDay = new Date(Date.UTC(gy, gm - 1, gd)).getUTCDay(); // 0=Sun..6=Sat
+  return (jsDay + 1) % 7; // 0=Sat, 1=Sun, ..., 6=Fri
+}
+
+/**
+ * Formats a short Gregorian date label for a Jalali day cell (e.g. "Dec 9")
+ */
+export function getGregorianShortLabel(
+  jy: number,
+  jm: number,
+  jd: number
+): string {
+  const { gm, gd } = jalaliToGregorian(jy, jm, jd);
+  return `${GREGORIAN_SHORT_MONTHS[gm - 1]} ${gd}`;
+}
+
+/**
+ * Formats the Gregorian month/year range spanned by a Jalali month (e.g. "Nov – Dec 2026")
+ */
+export function getJalaliMonthGregorianRange(jy: number, jm: number): string {
+  const days = getJalaliMonthDays(jy, jm);
+  const start = jalaliToGregorian(jy, jm, 1);
+  const end = jalaliToGregorian(jy, jm, days);
+  const startMonth = GREGORIAN_SHORT_MONTHS[start.gm - 1];
+  const endMonth = GREGORIAN_SHORT_MONTHS[end.gm - 1];
+  if (start.gy === end.gy) {
+    return `${startMonth} – ${endMonth} ${end.gy}`;
+  }
+  return `${startMonth} ${start.gy} – ${endMonth} ${end.gy}`;
+}
+
+export function isSameJalaliDate(a: JalaliDate, b: JalaliDate): boolean {
+  return a.year === b.year && a.month === b.month && a.day === b.day;
+}
+
+export function getJalaliDateKey(d: JalaliDate): string {
+  return `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
+}
+
+/**
+ * Formats a timestamp as 24h HH:MM with Persian digits (e.g. "۱۴:۲۰")
+ */
+export function formatPersianTime(timestamp: number): string {
+  const d = new Date(timestamp);
+  if (Number.isNaN(d.getTime())) return '۰۰:۰۰';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return toPersianDigits(`${hh}:${mm}`);
+}
+
+/**
+ * Computes visual pill bar percentage clamped below 100% (max ~93%) so an empty segment
+ * always remains visible at the end, while small non-zero values show at least minVisible%.
+ */
+export function computeClampedBarPercent(
+  value: number,
+  maxValue: number,
+  minVisible = 6,
+  maxFill = 93
+): number {
+  const absVal = Math.abs(value);
+  if (absVal <= 0 || maxValue <= 0) return 0;
+  const raw = (absVal / maxValue) * maxFill;
+  return Math.max(minVisible, Math.min(maxFill, Math.round(raw * 10) / 10));
+}
+
+export interface DailyReportEntry {
+  id: string;
+  timeStr: string;
+  timestamp: number;
+  actorId: MemberId;
+  type: ActivityLog['type'];
+  sentence: string;
+}
+
+export interface DailyCalendarReport {
+  date: JalaliDate;
+  entries: DailyReportEntry[];
+  totalSpent: number;
+  inventoryChangesCount: number;
+  settlementsCount: number;
+}
+
+/**
+ * Builds a chronological Persian daily report for a specific Jalali date
+ */
+export function buildDailyCalendarReport(
+  date: JalaliDate,
+  activities: ActivityLog[],
+  expenses: Expense[],
+  settlements: Settlement[]
+): DailyCalendarReport {
+  const dayActivities = activities
+    .filter((a) => isSameJalaliDate(a.jalaliDate, date))
+    .sort((a, b) => a.timestamp - b.timestamp);
+
+  const dayExpenses = expenses.filter((e) => isSameJalaliDate(e.jalaliDate, date));
+  const daySettlements = settlements.filter((s) =>
+    isSameJalaliDate(s.jalaliDate, date)
+  );
+
+  const totalSpent = dayExpenses.reduce((sum, e) => sum + e.amount, 0);
+  const inventoryChangesCount = dayActivities.filter(
+    (a) => a.type === 'inventory'
+  ).length;
+  const settlementsCount = daySettlements.length;
+
+  const entries: DailyReportEntry[] = dayActivities.map((act) => ({
+    id: act.id,
+    timeStr: formatPersianTime(act.timestamp),
+    timestamp: act.timestamp,
+    actorId: act.actorId,
+    type: act.type,
+    sentence: act.description,
+  }));
+
+  return {
+    date,
+    entries,
+    totalSpent,
+    inventoryChangesCount,
+    settlementsCount,
+  };
+}
+
 
 

@@ -4,13 +4,14 @@ import {
   Receipt,
   Package,
   PieChart,
+  Calendar as CalendarIcon,
   Wallet,
   Settings,
   Sun,
   Moon,
   Bell,
   UserCheck,
-  RotateCcw,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -33,12 +34,12 @@ import {
   formatJalaliDate,
   formatToman,
   getMemberById,
+  getTodayJalali,
   MEMBERS,
   simplifyDebts,
   toPersianDigits,
 } from './utils/dormLogic';
 import {
-  DEFAULT_TODAY_JALALI,
   INITIAL_ACTIVITIES,
   INITIAL_EXPENSES,
   INITIAL_INVENTORY,
@@ -46,7 +47,9 @@ import {
   INITIAL_SHOPPING_ITEMS,
 } from './utils/seedData';
 import { SyncedRoomState, useRoomSync } from './utils/useRoomSync';
-import { MemberAvatar } from './components/SharedUI';
+import { ConfirmDialog, MemberAvatar } from './components/SharedUI';
+import { GlobalRipple } from './components/GlobalRipple';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import {
   CustomScrollArea,
   GlobalWindowScrollIndicator,
@@ -55,22 +58,35 @@ import { HomeTab } from './components/HomeTab';
 import { ExpensesTab } from './components/ExpensesTab';
 import { InventoryTab } from './components/InventoryTab';
 import { ReportsTab } from './components/ReportsTab';
+import { CalendarTab } from './components/CalendarTab';
 import { SettlementTab } from './components/SettlementTab';
 
-type TabId = 'home' | 'expenses' | 'inventory' | 'reports' | 'settlement';
+type TabId = 'home' | 'expenses' | 'inventory' | 'reports' | 'calendar' | 'settlement';
+
+const NAV_TABS: {
+  id: TabId;
+  label: string;
+  icon: typeof Home;
+}[] = [
+  { id: 'home', label: 'خانه', icon: Home },
+  { id: 'expenses', label: 'هزینه‌ها', icon: Receipt },
+  { id: 'inventory', label: 'انبار', icon: Package },
+  { id: 'reports', label: 'گزارشات', icon: PieChart },
+  { id: 'calendar', label: 'تقویم', icon: CalendarIcon },
+  { id: 'settlement', label: 'تسویه‌حساب', icon: Wallet },
+];
 
 const STORAGE_KEYS = {
   USER: 'hamotaghi_current_user',
-  EXPENSES: 'hamotaghi_expenses_v1',
-  INVENTORY: 'hamotaghi_inventory_v1',
-  SETTLEMENTS: 'hamotaghi_settlements_v1',
-  SHOPPING: 'hamotaghi_shopping_v1',
-  ACTIVITIES: 'hamotaghi_activities_v1',
-  ARCHIVED_MONTHS: 'hamotaghi_archived_months_v1',
+  EXPENSES: 'hamotaghi_expenses_v2',
+  INVENTORY: 'hamotaghi_inventory_v2',
+  SETTLEMENTS: 'hamotaghi_settlements_v2',
+  SHOPPING: 'hamotaghi_shopping_v2',
+  ACTIVITIES: 'hamotaghi_activities_v2',
+  ARCHIVED_MONTHS: 'hamotaghi_archived_months_v2',
   THEME: 'hamotaghi_theme_v1',
-  REMINDERS: 'hamotaghi_reminders_v1',
-  NOTIFICATION_SETTINGS: 'hamotaghi_notification_settings_v1',
-  NOTIFICATION_LOG: 'hamotaghi_notification_log_v1',
+  NOTIFICATION_SETTINGS: 'hamotaghi_notification_settings_v2',
+  NOTIFICATION_LOG: 'hamotaghi_notification_log_v2',
 };
 
 function loadFromStorage<T>(key: string, fallback: T): T {
@@ -98,6 +114,7 @@ export default function App() {
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isUserPickerOpen, setIsUserPickerOpen] = useState(false);
+  const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [prefillTransfer, setPrefillTransfer] = useState<DebtTransfer | null>(null);
 
@@ -124,24 +141,7 @@ export default function App() {
 
   const [notificationLog, setNotificationLog] = useState<
     LocalNotificationRecord[]
-  >(() =>
-    loadFromStorage(STORAGE_KEYS.NOTIFICATION_LOG, [
-      {
-        id: 'notif-seed-1',
-        kind: 'weekly_balance',
-        title: 'یادآور هفتگی: ۷۶۵٬۰۰۰ تومان طلبکار هستید',
-        body: 'مجموع طلب شما ۷۶۵٬۰۰۰ تومان است. پرداخت‌کنندگان به شما: سیدیاسین مرزانی (۴۸۵٬۰۰۰ تومان)، امیرحسین محیطی (۲۸۰٬۰۰۰ تومان).',
-        timestampStr: 'پنج‌شنبه ۵ آذر ۱۴۰۵ · ۲۰:۰۰',
-      },
-      {
-        id: 'notif-seed-2',
-        kind: 'low_stock',
-        title: 'هشدار کمبود موجودی انبار (۳ قلم)',
-        body: 'موجودی این اقلام رو به اتمام است: تخم‌مرغ محلی (۳ عدد)، مایع ظرفشویی پریل (۱ عدد)، شیر پرچرب (۱ لیتر).',
-        timestampStr: 'جمعه ۶ آذر ۱۴۰۵ · ۱۰:۳۰',
-      },
-    ])
-  );
+  >(() => loadFromStorage(STORAGE_KEYS.NOTIFICATION_LOG, []));
 
   const [expenses, setExpenses] = useState<Expense[]>(() =>
     loadFromStorage(STORAGE_KEYS.EXPENSES, INITIAL_EXPENSES)
@@ -270,7 +270,7 @@ export default function App() {
     actorId: MemberId,
     description: string,
     type: ActivityLog['type'],
-    jalaliDate = DEFAULT_TODAY_JALALI
+    jalaliDate = getTodayJalali()
   ): ActivityLog => ({
     id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     actorId,
@@ -329,7 +329,7 @@ export default function App() {
       kind,
       title,
       body,
-      timestampStr: `${formatJalaliDate(DEFAULT_TODAY_JALALI)} · همین الان`,
+      timestampStr: `${formatJalaliDate(getTodayJalali())} · همین الان`,
     };
     setNotificationLog((prev) => [record, ...prev]);
     showToast(`🔔 ${title} — ${body}`);
@@ -367,9 +367,13 @@ export default function App() {
         expData.payers.length === 1
           ? getMemberById(expData.payers[0].memberId).fullName
           : expData.payers.map((p) => getMemberById(p.memberId).fullName).join(' و ');
+      const splitNote =
+        expData.participants.length === MEMBERS.length
+          ? `بین همه ${toPersianDigits(MEMBERS.length)} نفر تقسیم شد`
+          : `بین ${toPersianDigits(expData.participants.length)} نفر تقسیم شد`;
       const act = makeActivity(
         activeUser,
-        `${payerText} ${formatToman(expData.amount)} برای «${expData.title}» پرداخت کرد.`,
+        `${payerText} ${formatToman(expData.amount)} برای «${expData.title}» پرداخت کرد و ${splitNote}.`,
         'expense',
         expData.jalaliDate
       );
@@ -415,15 +419,20 @@ export default function App() {
       i.id === itemId ? { ...i, quantity: newQty, updatedAt: Date.now() } : i
     );
 
-    const actionWord = delta > 0 ? 'افزایش' : 'کاهش';
+    const actionSentence =
+      delta < 0
+        ? `${getMemberById(activeUser).fullName} ${toPersianDigits(
+            Math.abs(delta)
+          )} ${target.unit} «${target.name}» را مصرف کرد (موجودی: ${toPersianDigits(
+            newQty
+          )} ${target.unit}).`
+        : `${getMemberById(activeUser).fullName} ${toPersianDigits(
+            Math.abs(delta)
+          )} ${target.unit} به موجودی «${target.name}» اضافه کرد (موجودی: ${toPersianDigits(
+            newQty
+          )} ${target.unit}).`;
     const nextActivities: ActivityLog[] = [
-      makeActivity(
-        activeUser,
-        `${getMemberById(activeUser).fullName} موجودی «${target.name}» را ${toPersianDigits(
-          Math.abs(delta)
-        )} ${target.unit} ${actionWord} داد (موجودی: ${toPersianDigits(newQty)} ${target.unit}).`,
-        'inventory'
-      ),
+      makeActivity(activeUser, actionSentence, 'inventory'),
       ...activities,
     ];
 
@@ -465,7 +474,7 @@ export default function App() {
             : target.category === 'وسایل'
             ? 'وسایل'
             : 'خوراکی',
-        jalaliDate: DEFAULT_TODAY_JALALI,
+        jalaliDate: getTodayJalali(),
         createdBy: activeUser,
         createdAt: Date.now(),
         linkedInventoryId: target.id,
@@ -536,7 +545,7 @@ export default function App() {
             : newItem.category === 'وسایل'
             ? 'وسایل'
             : 'خوراکی',
-        jalaliDate: DEFAULT_TODAY_JALALI,
+        jalaliDate: getTodayJalali(),
         createdBy: activeUser,
         createdAt: Date.now(),
         linkedInventoryId: newItem.id,
@@ -603,7 +612,7 @@ export default function App() {
 
   const handleAddShoppingItem = (name: string, quantityText: string) => {
     const item: ShoppingItem = {
-      id: `shop-${Date.now()}`,
+      id: `shop-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name,
       quantityText,
       checked: false,
@@ -612,6 +621,14 @@ export default function App() {
     };
     commitRoomUpdate({ shoppingList: [item, ...shoppingList] });
     showToast('به لیست خرید اضافه شد.');
+  };
+
+  const handleUpdateShoppingItem = (id: string, name: string, quantityText: string) => {
+    const nextList = shoppingList.map((s) =>
+      s.id === id ? { ...s, name, quantityText } : s
+    );
+    commitRoomUpdate({ shoppingList: nextList });
+    showToast('مورد لیست خرید به‌روزرسانی شد.');
   };
 
   const handleToggleShoppingItem = (id: string) => {
@@ -644,9 +661,9 @@ export default function App() {
     };
     const act = makeActivity(
       activeUser,
-      `${getMemberById(payment.fromMemberId).fullName} مبلغ ${formatToman(
+      `${getMemberById(payment.fromMemberId).fullName} ${formatToman(
         payment.amount
-      )} به ${getMemberById(payment.toMemberId).fullName} تسویه کرد.`,
+      )} به ${getMemberById(payment.toMemberId).fullName} پرداخت کرد (تسویه).`,
       'settlement',
       payment.jalaliDate
     );
@@ -674,23 +691,26 @@ export default function App() {
     }
   };
 
-  const handleResetDemoData = () => {
+  const handleClearAllRoomData = () => {
     commitRoomUpdate({
-      expenses: INITIAL_EXPENSES,
-      inventory: INITIAL_INVENTORY,
-      settlements: INITIAL_SETTLEMENTS,
-      shoppingList: INITIAL_SHOPPING_ITEMS,
-      activities: INITIAL_ACTIVITIES,
+      expenses: [],
+      inventory: [],
+      settlements: [],
+      shoppingList: [],
+      activities: [],
       archivedMonths: [],
     });
+    setNotificationLog([]);
+    setIsConfirmClearOpen(false);
     setIsSettingsOpen(false);
-    showToast('اطلاعات نمونه اولیه اتاق ۵ نفره بازنشانی شد.');
+    showToast('تمام داده‌های اتاق با موفقیت پاک‌سازی شدند.');
   };
 
   // First-launch Member Picker
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-4">
+        <GlobalRipple />
         <GlobalWindowScrollIndicator />
         <div className="w-full max-w-md rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm space-y-6">
           <div className="text-center space-y-2">
@@ -730,12 +750,18 @@ export default function App() {
     );
   }
 
+  const activeTabIndex = Math.max(
+    0,
+    NAV_TABS.findIndex((t) => t.id === activeTab)
+  );
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col">
+      <GlobalRipple />
       <GlobalWindowScrollIndicator />
-      <header className="sticky top-0 z-30 h-14 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4">
+      <header className="sticky top-0 z-30 h-14 md:h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 lg:px-7 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-8 h-8 rounded-xl bg-teal-600 text-white font-bold text-sm flex items-center justify-center">
+          <div className="w-8 h-8 md:w-9 md:h-9 rounded-xl bg-teal-600 text-white font-bold text-sm md:text-base flex items-center justify-center shadow-xs">
             هـ
           </div>
           <span className="text-base font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap">
@@ -743,37 +769,45 @@ export default function App() {
           </span>
         </div>
 
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
-          {(
-            [
-              { id: 'home', label: 'خانه' },
-              { id: 'expenses', label: 'هزینه‌ها' },
-              { id: 'inventory', label: 'انبار' },
-              { id: 'reports', label: 'گزارشات' },
-              { id: 'settlement', label: 'تسویه‌حساب' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`py-1 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === item.id
-                  ? 'text-teal-600 dark:text-teal-400 font-bold border-b-2 border-teal-600'
-                  : 'hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        {/* Desktop/Web Top Navigation — Enlarged modest icons (24-26px) & generous spacing (20-24px) */}
+        <nav
+          aria-label="نوار پیمایش اصلی"
+          className="hidden md:flex items-center gap-4 lg:gap-5 xl:gap-6 text-slate-600 dark:text-slate-300"
+        >
+          {NAV_TABS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveTab(item.id)}
+                aria-current={isActive ? 'page' : undefined}
+                aria-label={item.label}
+                className={`min-h-[44px] min-w-[44px] px-2.5 lg:px-3 py-1.5 rounded-xl flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                  isActive
+                    ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 font-bold'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white font-medium'
+                }`}
+              >
+                <Icon
+                  className="w-[24px] h-[24px] lg:w-[26px] lg:h-[26px] shrink-0"
+                  strokeWidth={isActive ? 2.2 : 1.85}
+                />
+                <span className="hidden lg:inline text-sm">{item.label}</span>
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 md:gap-3 shrink-0">
+          <PWAInstallButton variant="compact" />
+
           <button
             type="button"
             onClick={() => setIsUserPickerOpen(true)}
             aria-label="تغییر کاربر فعال"
-            className="min-h-[40px] px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center gap-2 transition-colors"
+            className="min-h-[40px] md:min-h-[44px] px-2.5 md:px-3 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center gap-2 transition-colors"
           >
             <MemberAvatar memberId={activeUser} size="sm" />
             <span className="text-xs font-bold text-slate-800 dark:text-slate-200 hidden sm:inline whitespace-nowrap">
@@ -788,9 +822,9 @@ export default function App() {
             type="button"
             onClick={() => setIsSettingsOpen(true)}
             aria-label="تنظیمات و تغییر کاربر"
-            className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-300"
+            className="w-10 h-10 md:w-11 md:h-11 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200/70 dark:hover:bg-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-300 transition-colors"
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-[20px] h-[20px] md:w-[24px] md:h-[24px]" />
           </button>
         </div>
       </header>
@@ -798,12 +832,13 @@ export default function App() {
       {toastMessage && (
         <div
           role="status"
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] px-4 py-3 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold shadow-xl flex items-center justify-between gap-3"
+          className="fixed top-16 md:top-20 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] px-4 py-3 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold shadow-xl flex items-center justify-between gap-3"
         >
           <span>{toastMessage}</span>
           <button
             type="button"
             onClick={() => setToastMessage(null)}
+            aria-label="بستن اعلان"
             className="text-slate-400 hover:text-white dark:hover:text-slate-900"
           >
             <X className="w-4 h-4" />
@@ -811,7 +846,7 @@ export default function App() {
         </div>
       )}
 
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-6">
+      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 pt-5 md:pt-6">
         {activeTab === 'home' && (
           <HomeTab
             currentUser={activeUser}
@@ -819,7 +854,7 @@ export default function App() {
             inventory={inventory}
             settlements={settlements}
             activities={activities}
-            currentMonth={DEFAULT_TODAY_JALALI}
+            currentMonth={getTodayJalali()}
             onOpenAddExpense={() => {
               setActiveTab('expenses');
               setIsAddExpenseOpen(true);
@@ -853,6 +888,7 @@ export default function App() {
             onUpdateInventoryItem={handleUpdateInventoryItem}
             onDeleteInventoryItem={handleDeleteInventoryItem}
             onAddShoppingItem={handleAddShoppingItem}
+            onUpdateShoppingItem={handleUpdateShoppingItem}
             onToggleShoppingItem={handleToggleShoppingItem}
             onDeleteShoppingItem={handleDeleteShoppingItem}
             onClearCheckedShoppingItems={handleClearCheckedShoppingItems}
@@ -862,6 +898,14 @@ export default function App() {
 
         {activeTab === 'reports' && (
           <ReportsTab expenses={expenses} settlements={settlements} />
+        )}
+
+        {activeTab === 'calendar' && (
+          <CalendarTab
+            activities={activities}
+            expenses={expenses}
+            settlements={settlements}
+          />
         )}
 
         {activeTab === 'settlement' && (
@@ -885,38 +929,63 @@ export default function App() {
         )}
       </main>
 
+      {/* Mobile-only Bottom Navigation Bar — Completely removed on Desktop/Web (md:hidden) */}
       <nav
         aria-label="نوار پیمایش پایین"
-        className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-[66px] bg-white/95 dark:bg-slate-900/95 border-t border-slate-200/90 dark:border-slate-800 px-1.5"
       >
-        <div className="max-w-4xl mx-auto h-full grid grid-cols-5 items-center px-2">
-          {(
-            [
-              { id: 'home', label: 'خانه', icon: Home },
-              { id: 'expenses', label: 'هزینه‌ها', icon: Receipt },
-              { id: 'inventory', label: 'انبار', icon: Package },
-              { id: 'reports', label: 'گزارشات', icon: PieChart },
-              { id: 'settlement', label: 'تسویه‌حساب', icon: Wallet },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`h-full flex flex-col items-center justify-center gap-1 transition-colors ${
-                  isActive
-                    ? 'text-teal-600 dark:text-teal-400 font-bold'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[11px] whitespace-nowrap">{tab.label}</span>
-              </button>
-            );
-          })}
+        <div className="relative max-w-lg mx-auto h-full">
+          {/* Lightweight sliding pill highlight (transform-only) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1.5 bottom-1.5 right-0 flex items-center justify-center transition-transform duration-250 ease-out will-change-transform"
+            style={{
+              width: `${100 / NAV_TABS.length}%`,
+              transform: `translate3d(-${activeTabIndex * 100}%, 0, 0)`,
+            }}
+          >
+            <div className="w-[86%] h-full rounded-2xl bg-teal-50 dark:bg-teal-950/70" />
+          </div>
+
+          <div className="relative z-10 h-full grid grid-cols-6 items-center">
+            {NAV_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  aria-label={tab.label}
+                  className={`h-[54px] rounded-2xl flex flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${
+                    isActive
+                      ? 'text-teal-700 dark:text-teal-300'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <span
+                    key={isActive ? `${tab.id}-active` : tab.id}
+                    className={isActive ? 'nav-icon-bounce inline-flex' : 'inline-flex'}
+                  >
+                    <Icon
+                      className="w-[21px] h-[21px]"
+                      strokeWidth={isActive ? 2.25 : 1.8}
+                    />
+                  </span>
+                  <span
+                    className={`text-[10px] leading-tight whitespace-nowrap transition-[opacity,transform] duration-200 ease-out ${
+                      isActive
+                        ? 'opacity-100 translate-y-0 font-bold'
+                        : 'opacity-70 translate-y-0.5 font-medium'
+                    }`}
+                  >
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </nav>
 
@@ -1088,19 +1157,30 @@ export default function App() {
                   />
                 </label>
 
+                <PWAInstallButton variant="full" />
+
                 <button
                   type="button"
-                  onClick={handleResetDemoData}
-                  className="w-full min-h-[48px] p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  onClick={() => setIsConfirmClearOpen(true)}
+                  className="w-full min-h-[48px] p-3.5 rounded-2xl border border-rose-200 dark:border-rose-900/60 text-xs font-bold text-rose-600 dark:text-rose-400 flex items-center justify-center gap-2 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                 >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>بازنشانی داده‌های نمونه اولیه اتاق</span>
+                  <Trash2 className="w-4 h-4" />
+                  <span>پاک‌سازی کامل داده‌های اتاق</span>
                 </button>
               </div>
             </CustomScrollArea>
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        isOpen={isConfirmClearOpen}
+        title="پاک‌سازی کامل داده‌های اتاق"
+        message="آیا مطمئن هستید؟ تمام هزینه‌ها، موجودی انبار، لیست خرید، تسویه‌حساب‌ها و گزارش‌های تقویم حذف خواهند شد و این عمل قابل بازگشت نیست."
+        confirmLabel="بله، پاک‌سازی شود"
+        onConfirm={handleClearAllRoomData}
+        onCancel={() => setIsConfirmClearOpen(false)}
+      />
     </div>
   );
 }

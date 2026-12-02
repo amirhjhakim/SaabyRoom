@@ -13,8 +13,14 @@ import {
   buildLowStockNotificationPayload,
   normalizePersianText,
   computeScrollbarMetrics,
+  jalaliToGregorian,
+  gregorianToJalali,
+  getJalaliMonthStartWeekday,
+  getJalaliMonthGregorianRange,
+  computeClampedBarPercent,
+  buildDailyCalendarReport,
 } from './dormLogic';
-import { Expense, InventoryItem, Settlement } from '../types';
+import { ActivityLog, Expense, InventoryItem, Settlement } from '../types';
 
 test('Persian and English digit conversions and Toman formatting', () => {
   assert.equal(toEnglishDigits('۱۲۵۰٬۰۰۰'), '1250٬000');
@@ -178,5 +184,56 @@ test('Persian text normalization and custom scrollbar thumb metrics', () => {
   const bottomScroll = computeScrollbarMetrics(1200, 1500, 500, 400);
   assert.equal(bottomScroll.thumbTop, 400 - bottomScroll.thumbHeight);
 });
+
+test('Jalali to Gregorian conversion, weekdays, clamped pill bars, and daily report', () => {
+  // Nowruz 1405 = March 21, 2026 (Saturday -> weekday index 0)
+  const nowruz1405 = jalaliToGregorian(1405, 1, 1);
+  assert.deepEqual(nowruz1405, { gy: 2026, gm: 3, gd: 21 });
+  assert.equal(getJalaliMonthStartWeekday(1405, 1), 0);
+
+  // Round-trip Nov 27, 2026 <-> 6 Azar 1405
+  const azar6 = gregorianToJalali(2026, 11, 27);
+  assert.deepEqual(azar6, { year: 1405, month: 9, day: 6 });
+  const backGreg = jalaliToGregorian(1405, 9, 6);
+  assert.deepEqual(backGreg, { gy: 2026, gm: 11, gd: 27 });
+  assert.equal(getJalaliMonthGregorianRange(1405, 9), 'Nov – Dec 2026');
+
+  // Clamped progress bar never hits 100% and preserves minimum visibility for tiny non-zero values
+  assert.equal(computeClampedBarPercent(0, 100000), 0);
+  assert.equal(computeClampedBarPercent(100000, 100000), 93);
+  assert.equal(computeClampedBarPercent(1, 1000000), 6);
+  assert.ok(computeClampedBarPercent(50000, 100000) > 40 && computeClampedBarPercent(50000, 100000) < 50);
+
+  // Daily report chronological ordering and summary counts
+  const acts: ActivityLog[] = [
+    {
+      id: 'a2',
+      actorId: 'vahedi',
+      description: 'جلال‌الدین واحدی یک بسته از «برنج» را مصرف کرد.',
+      jalaliDate: { year: 1405, month: 9, day: 6 },
+      timestamp: new Date(2026, 10, 27, 20, 10).getTime(),
+      type: 'inventory',
+    },
+    {
+      id: 'a1',
+      actorId: 'sedaghat',
+      description: 'مجتبی صداقت مبلغ ۱۲۰٬۰۰۰ تومان برای «پنیر و نان» پرداخت کرد.',
+      jalaliDate: { year: 1405, month: 9, day: 6 },
+      timestamp: new Date(2026, 10, 27, 14, 20).getTime(),
+      type: 'expense',
+    },
+  ];
+  const report = buildDailyCalendarReport(
+    { year: 1405, month: 9, day: 6 },
+    acts,
+    [],
+    []
+  );
+  assert.equal(report.entries.length, 2);
+  assert.equal(report.entries[0].id, 'a1'); // chronological ascending
+  assert.equal(report.entries[1].id, 'a2');
+  assert.equal(report.inventoryChangesCount, 1);
+});
+
 
 

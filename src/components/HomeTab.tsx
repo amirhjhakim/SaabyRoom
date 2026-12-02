@@ -46,7 +46,7 @@ export function HomeTab({
   activities: ActivityLog[];
   currentMonth: JalaliDate;
   onOpenAddExpense: () => void;
-  onNavigateTab: (tab: 'home' | 'expenses' | 'inventory' | 'settlement' | 'reports') => void;
+  onNavigateTab: (tab: 'home' | 'expenses' | 'inventory' | 'settlement' | 'reports' | 'calendar') => void;
   onQuickSettle: (from: MemberId, to: MemberId, amount: number) => void;
 }) {
   const balances = calculateMemberBalances(expenses, settlements);
@@ -79,7 +79,7 @@ export function HomeTab({
   const isCreditor = mySummary.netBalance > 10;
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-6 pb-24 md:pb-10">
       {/* Primary Balance Card («وضعیت شما») */}
       <section
         aria-label="وضعیت مالی شما"
@@ -294,9 +294,19 @@ export function HomeTab({
         </div>
 
         {recentActivities.length === 0 ? (
-          <p className="text-sm text-slate-500 dark:text-slate-400 py-6 text-center">
-            هنوز فعالیتی در اتاق ثبت نشده است.
-          </p>
+          <div className="py-8 text-center space-y-3">
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-400">
+              هنوز فعالیتی در اتاق ثبت نشده است.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenAddExpense}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>اولین هزینه را ثبت کنید</span>
+            </button>
+          </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {recentActivities.map((act) => (
@@ -324,7 +334,7 @@ export function HomeTab({
         type="button"
         onClick={onOpenAddExpense}
         aria-label="افزودن سریع هزینه"
-        className="fixed bottom-20 left-5 z-30 w-14 h-14 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white shadow-lg shadow-teal-600/25 flex items-center justify-center active:scale-95 transition-all"
+        className="fixed bottom-20 md:bottom-6 left-5 z-30 w-14 h-14 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white shadow-lg shadow-teal-600/25 flex items-center justify-center active:scale-95 transition-all"
       >
         <Plus className="w-6 h-6" />
       </button>

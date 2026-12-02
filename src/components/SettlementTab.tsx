@@ -338,7 +338,7 @@ export const SettlementTab: React.FC<SettlementTabProps> = ({
   }
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-6 pb-24 md:pb-10">
       {/* Sub-navigation switcher inside تسویه‌حساب tab */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white dark:bg-slate-900 p-2 rounded-2xl border border-slate-200 dark:border-slate-800">
         <div className="grid grid-cols-2 gap-1.5 w-full sm:w-auto">

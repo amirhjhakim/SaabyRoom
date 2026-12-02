@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Search,
   Plus,
   Minus,
   ShoppingCart,
@@ -25,13 +24,15 @@ import {
   getMemberById,
   MEMBERS,
   normalizePersianText,
+  parseNumericInput,
   toPersianDigits,
 } from '../utils/dormLogic';
-import { ConfirmDialog, PersianNumberInput } from './SharedUI';
+import { ConfirmDialog, PersianNumberInput, SlimSearchBar } from './SharedUI';
 import { CustomScrollArea } from './ScrollIndicator';
 
 const INVENTORY_CATEGORIES: InventoryCategory[] = ['خوراکی', 'نظافت', 'وسایل', 'سایر'];
 const INVENTORY_UNITS: InventoryUnit[] = ['عدد', 'بسته', 'کیلو', 'لیتر'];
+const SHOPPING_UNITS = ['عدد', 'بسته', 'کیلو', 'لیتر', 'گرم'] as const;
 
 interface LinkedInventoryExpenseInfo {
   amount: number;
@@ -58,6 +59,7 @@ interface InventoryTabProps {
   ) => void;
   onDeleteInventoryItem: (itemId: string) => void;
   onAddShoppingItem: (name: string, quantityText: string) => void;
+  onUpdateShoppingItem: (id: string, name: string, quantityText: string) => void;
   onToggleShoppingItem: (id: string) => void;
   onDeleteShoppingItem: (id: string) => void;
   onClearCheckedShoppingItems: () => void;
@@ -73,6 +75,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   onUpdateInventoryItem,
   onDeleteInventoryItem,
   onAddShoppingItem,
+  onUpdateShoppingItem,
   onToggleShoppingItem,
   onDeleteShoppingItem,
   onClearCheckedShoppingItems,
@@ -116,9 +119,16 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
   );
   const [restockError, setRestockError] = useState<string | null>(null);
 
-  // Manual shopping item input
+  // Manual shopping item composer state (redesigned)
+  const shopNameInputRef = useRef<HTMLInputElement | null>(null);
   const [newShopName, setNewShopName] = useState('');
-  const [newShopQty, setNewShopQty] = useState('۱ عدد');
+  const [newShopCount, setNewShopCount] = useState('۱');
+  const [newShopUnit, setNewShopUnit] = useState<(typeof SHOPPING_UNITS)[number]>('عدد');
+  const [duplicateTarget, setDuplicateTarget] = useState<ShoppingItem | null>(null);
+  const [editingShopId, setEditingShopId] = useState<string | null>(null);
+  const [editShopName, setEditShopName] = useState('');
+  const [editShopQty, setEditShopQty] = useState('');
+  const [swipeState, setSwipeState] = useState<{ id: string; startX: number; dx: number } | null>(null);
 
   const normalizedQuery = normalizePersianText(searchQuery);
   const filteredItems = inventory.filter((item) => {
@@ -134,6 +144,16 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
 
   const lowStockInventory = inventory.filter((i) => i.quantity <= i.minThreshold);
   const checkedShoppingCount = shoppingList.filter((s) => s.checked).length;
+
+  useEffect(() => {
+    if (duplicateTarget && !shoppingList.some((s) => s.id === duplicateTarget.id)) {
+      setDuplicateTarget(null);
+      setNewShopName('');
+    }
+    if (editingShopId && !shoppingList.some((s) => s.id === editingShopId)) {
+      setEditingShopId(null);
+    }
+  }, [shoppingList, duplicateTarget, editingShopId]);
 
   const resetAddForm = () => {
     setEditingItemId(null);
@@ -305,14 +325,69 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
     }
   };
 
+  const handleAddManualShopping = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const trimmedName = newShopName.trim();
+    if (!trimmedName) return;
+
+    const normalizedNew = normalizePersianText(trimmedName);
+    const existingDuplicate = shoppingList.find(
+      (s) => !s.checked && normalizePersianText(s.name) === normalizedNew
+    );
+
+    if (existingDuplicate && (!duplicateTarget || duplicateTarget.id !== existingDuplicate.id)) {
+      setDuplicateTarget(existingDuplicate);
+      return;
+    }
+
+    const parsedCount = Math.max(1, parseNumericInput(newShopCount) || 1);
+    const qtyText = `${toPersianDigits(parsedCount)} ${newShopUnit}`;
+
+    onAddShoppingItem(trimmedName, qtyText);
+    setNewShopName('');
+    setNewShopCount('۱');
+    setDuplicateTarget(null);
+    window.setTimeout(() => shopNameInputRef.current?.focus(), 10);
+  };
+
+  const handleMergeDuplicateShopping = () => {
+    if (!duplicateTarget) return;
+    const addCount = Math.max(1, parseNumericInput(newShopCount) || 1);
+    const currentNum = parseNumericInput(duplicateTarget.quantityText) || 1;
+    const unitMatch = duplicateTarget.quantityText.replace(/[0-9۰-۹\s]/g, '').trim() || newShopUnit;
+    const mergedQty = `${toPersianDigits(currentNum + addCount)} ${unitMatch}`;
+    onUpdateShoppingItem(duplicateTarget.id, duplicateTarget.name, mergedQty);
+    setNewShopName('');
+    setNewShopCount('۱');
+    setDuplicateTarget(null);
+    onShowToast(`مقدار «${duplicateTarget.name}» به ${mergedQty} افزایش یافت.`);
+    window.setTimeout(() => shopNameInputRef.current?.focus(), 10);
+  };
+
+  const startEditingShopItem = (item: ShoppingItem) => {
+    setEditingShopId(item.id);
+    setEditShopName(item.name);
+    setEditShopQty(item.quantityText);
+  };
+
+  const saveEditingShopItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingShopId) return;
+    const trimmed = editShopName.trim();
+    if (!trimmed) return;
+    onUpdateShoppingItem(editingShopId, trimmed, editShopQty.trim() || '۱ عدد');
+    setEditingShopId(null);
+    onShowToast('قلم لیست خرید ویرایش شد.');
+  };
+
   return (
-    <div className="space-y-5 pb-24">
+    <div className="space-y-5 pb-24 md:pb-10">
       {/* Segmented Switcher: انبار اتاق | لیست خرید */}
       <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
         <button
           type="button"
           onClick={() => setSubView('inventory')}
-          className={`min-h-[44px] rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+          className={`min-h-[42px] rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
             subView === 'inventory'
               ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
               : 'text-slate-600 dark:text-slate-400'
@@ -324,7 +399,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
         <button
           type="button"
           onClick={() => setSubView('shopping')}
-          className={`min-h-[44px] rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
+          className={`min-h-[42px] rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
             subView === 'shopping'
               ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
               : 'text-slate-600 dark:text-slate-400'
@@ -339,24 +414,19 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
 
       {subView === 'inventory' ? (
         <>
-          <div className="flex gap-2.5">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="جستجوی کالا در انبار یا یخچال..."
-                className="w-full min-h-[48px] pr-10 pl-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm"
-              />
-            </div>
+          <div className="flex items-center gap-2">
+            <SlimSearchBar
+              value={searchQuery}
+              onChange={setSearchQuery}
+              placeholder="جستجوی کالا در انبار یا یخچال..."
+            />
             <button
               type="button"
               onClick={() => {
                 resetAddForm();
                 setIsAddOpen(true);
               }}
-              className="min-h-[48px] px-4 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="h-10 px-3.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
               <Plus className="w-4 h-4" />
               <span>کالای جدید</span>
@@ -404,13 +474,31 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
           </div>
 
           {filteredItems.length === 0 ? (
-            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center">
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+              <Package className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
               <div className="text-base font-bold text-slate-800 dark:text-slate-200">
-                کالایی در انبار یافت نشد
+                {inventory.length === 0
+                  ? 'انبار اتاق هنوز خالی است'
+                  : 'کالایی با این جستجو یافت نشد'}
               </div>
-              <p className="text-xs text-slate-500 mt-1">
-                می‌توانید اقلام یخچال و کمد اتاق را با دکمه «کالای جدید» اضافه کنید.
+              <p className="text-xs text-slate-500">
+                {inventory.length === 0
+                  ? 'اقلام یخچال و کمد اتاق را ثبت کنید تا موجودی و کمبودها خودکار پیگیری شوند.'
+                  : 'فیلتر یا عبارت جستجو را تغییر دهید.'}
               </p>
+              {inventory.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetAddForm();
+                    setIsAddOpen(true);
+                  }}
+                  className="mt-1 min-h-[42px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>اولین کالای انبار را اضافه کنید</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
@@ -419,11 +507,11 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className={`p-4 sm:p-5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 ${
+                    className={`px-3.5 py-3.5 sm:px-5 sm:py-4 flex items-center justify-between gap-2.5 ${
                       isLow ? 'bg-amber-50/35 dark:bg-amber-950/10' : ''
                     }`}
                   >
-                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="flex items-start gap-2.5 min-w-0 flex-1">
                       {item.photoDataUrl && (
                         <button
                           type="button"
@@ -431,7 +519,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                             setPreviewPhoto({ name: item.name, url: item.photoDataUrl! })
                           }
                           aria-label={`مشاهده تصویر ${item.name}`}
-                          className="w-12 h-12 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0"
+                          className="w-11 h-11 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shrink-0"
                         >
                           <img
                             src={item.photoDataUrl}
@@ -442,85 +530,90 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                         </button>
                       )}
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-base font-bold text-slate-900 dark:text-slate-100">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
                             {item.name}
                           </span>
                           {isLow && (
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-300">
                               کم‌موجود
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex flex-wrap items-center gap-1.5">
+                        <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap items-center gap-1">
                           <span>{item.category}</span>
                           <span aria-hidden="true">·</span>
                           <span>
                             {item.ownership === 'مشترک'
-                              ? 'مشترک اتاق'
-                              : `شخصی (${getMemberById(item.ownerId || 'hakim').fullName})`}
+                              ? 'مشترک'
+                              : `شخصی (${getMemberById(item.ownerId || 'hakim').shortName})`}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>
-                            حداقل: {toPersianDigits(item.minThreshold)} {item.unit}
+                            حداقل {toPersianDigits(item.minThreshold)} {item.unit}
                           </span>
                         </div>
                         {item.note && (
-                          <div className="text-xs text-slate-400 mt-1">{item.note}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5 line-clamp-1">
+                            {item.note}
+                          </div>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 sm:gap-2 mr-auto shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onAdjustQuantity(item.id, -1)}
-                        disabled={item.quantity <= 0}
-                        aria-label={`کاهش موجودی ${item.name}`}
-                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-40"
-                      >
-                        <Minus className="w-4 h-4" />
-                      </button>
-
-                      <div className="min-w-[58px] sm:min-w-[66px] text-center">
-                        <div
-                          className={`text-base font-bold tabular-nums ${
-                            isLow
-                              ? 'text-amber-600 dark:text-amber-400'
-                              : 'text-slate-900 dark:text-slate-100'
-                          }`}
+                    {/* Compact grouped [ − | qty | + ] stepper + subtle edit/trash icons */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => onAdjustQuantity(item.id, -1)}
+                          disabled={item.quantity <= 0}
+                          aria-label={`کاهش موجودی ${item.name}`}
+                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-700 disabled:opacity-35 transition-colors"
                         >
-                          {toPersianDigits(item.quantity)}
-                        </div>
-                        <div className="text-[11px] text-slate-400">{item.unit}</div>
-                      </div>
+                          <Minus className="w-4 h-4" />
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (item.ownership === 'مشترک') {
-                            setRestockItem(item);
-                            setRestockDelta(1);
-                            setRestockAsExpense(false);
-                            setRestockCost(0);
-                            setRestockPayer(currentUser);
-                            setRestockParticipants(MEMBERS.map((m) => m.id));
-                            setRestockError(null);
-                          } else {
-                            onAdjustQuantity(item.id, 1);
-                          }
-                        }}
-                        aria-label={`افزایش موجودی ${item.name}`}
-                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
+                        <div className="min-w-[44px] sm:min-w-[52px] px-1 text-center leading-tight">
+                          <div
+                            className={`text-sm font-bold tabular-nums ${
+                              isLow
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : 'text-slate-900 dark:text-slate-100'
+                            }`}
+                          >
+                            {toPersianDigits(item.quantity)}
+                          </div>
+                          <div className="text-[10px] text-slate-400">{item.unit}</div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (item.ownership === 'مشترک') {
+                              setRestockItem(item);
+                              setRestockDelta(1);
+                              setRestockAsExpense(false);
+                              setRestockCost(0);
+                              setRestockPayer(currentUser);
+                              setRestockParticipants(MEMBERS.map((m) => m.id));
+                              setRestockError(null);
+                            } else {
+                              onAdjustQuantity(item.id, 1);
+                            }
+                          }}
+                          aria-label={`افزایش موجودی ${item.name}`}
+                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center transition-colors"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
 
                       <button
                         type="button"
                         onClick={() => openEditItem(item)}
                         aria-label={`ویرایش ${item.name}`}
-                        className="w-9 h-10 rounded-xl text-slate-400 hover:text-teal-600 flex items-center justify-center"
+                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-slate-400 hover:text-teal-600 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors"
                       >
                         <Edit3 className="w-4 h-4" />
                       </button>
@@ -529,7 +622,7 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                         type="button"
                         onClick={() => setDeleteTargetId(item.id)}
                         aria-label={`حذف ${item.name}`}
-                        className="w-9 h-10 rounded-xl text-slate-400 hover:text-rose-600 flex items-center justify-center"
+                        className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center transition-colors"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -619,78 +712,228 @@ export const InventoryTab: React.FC<InventoryTabProps> = ({
                 </button>
               )}
             </div>
+            {/* Redesigned Inline Manual Shopping List Composer */}
             <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newShopName.trim()) return;
-                onAddShoppingItem(newShopName.trim(), newShopQty.trim() || '۱ عدد');
-                setNewShopName('');
-              }}
-              className="flex gap-2"
+              onSubmit={handleAddManualShopping}
+              noValidate
+              className="space-y-2.5 p-3 rounded-2xl bg-slate-50/90 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/80"
             >
-              <input
-                type="text"
-                value={newShopName}
-                onChange={(e) => setNewShopName(e.target.value)}
-                placeholder="نام کالا (مثلاً: نان سنگک)..."
-                className="flex-1 min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-              />
-              <input
-                type="text"
-                value={newShopQty}
-                onChange={(e) => setNewShopQty(e.target.value)}
-                placeholder="مقدار"
-                className="w-24 min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-              />
-              <button
-                type="submit"
-                className="min-h-[44px] px-4 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold"
-              >
-                افزودن
-              </button>
+              <div className="relative">
+                <input
+                  ref={shopNameInputRef}
+                  type="text"
+                  value={newShopName}
+                  onChange={(e) => {
+                    setNewShopName(e.target.value);
+                    if (duplicateTarget) setDuplicateTarget(null);
+                  }}
+                  placeholder="افزودن قلم جدید..."
+                  aria-label="نام قلم جدید لیست خرید"
+                  className="w-full h-10 px-3.5 pl-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
+                />
+                {newShopName.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewShopName('');
+                      setDuplicateTarget(null);
+                      shopNameInputRef.current?.focus();
+                    }}
+                    aria-label="پاک کردن نام قلم"
+                    className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center absolute left-1.5 top-1/2 -translate-y-1/2"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  dir="ltr"
+                  value={newShopCount}
+                  onChange={(e) => setNewShopCount(toPersianDigits(e.target.value.replace(/[^0-9۰-۹]/g, '')))}
+                  placeholder="۱"
+                  aria-label="تعداد"
+                  className="w-16 h-9 px-2 text-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
+                />
+
+                <select
+                  aria-label="واحد قلم خرید"
+                  value={newShopUnit}
+                  onChange={(e) =>
+                    setNewShopUnit(e.target.value as (typeof SHOPPING_UNITS)[number])
+                  }
+                  className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none focus:border-teal-600"
+                >
+                  {SHOPPING_UNITS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="submit"
+                  disabled={!newShopName.trim()}
+                  className="mr-auto h-9 px-4 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>افزودن</span>
+                </button>
+              </div>
+
+              {duplicateTarget && (
+                <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-800 dark:text-amber-200">
+                    «{duplicateTarget.name}» از قبل در لیست وجود دارد ({toPersianDigits(duplicateTarget.quantityText)}).
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleMergeDuplicateShopping}
+                      className="h-7 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold"
+                    >
+                      افزایش مقدار
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddManualShopping()}
+                      className="h-7 px-2.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px] font-bold"
+                    >
+                      ثبت جداگانه
+                    </button>
+                  </div>
+                </div>
+              )}
             </form>
 
-            <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {shoppingList.map((s) => (
-                <div key={s.id} className="py-3 flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onToggleShoppingItem(s.id)}
-                    className="flex items-center gap-3 text-right flex-1"
-                  >
-                    <div
-                      className={`w-6 h-6 rounded-lg border flex items-center justify-center ${
-                        s.checked
-                          ? 'bg-teal-600 border-teal-600 text-white'
-                          : 'border-slate-300 dark:border-slate-600'
-                      }`}
-                    >
-                      {s.checked && <Check className="w-4 h-4" />}
-                    </div>
-                    <div>
-                      <div
-                        className={`text-sm font-medium ${
-                          s.checked
-                            ? 'line-through text-slate-400'
-                            : 'text-slate-900 dark:text-slate-100'
-                        }`}
+            {shoppingList.length === 0 ? (
+              <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                هنوز قلم دستی در لیست خرید ثبت نشده است. نام کالا را در کادر بالا بنویسید و روی «افزودن» بزنید.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {shoppingList.map((s) => {
+                  const isEditing = editingShopId === s.id;
+                  const isSwiping = swipeState?.id === s.id;
+                  const swipeDx = isSwiping ? swipeState.dx : 0;
+
+                  if (isEditing) {
+                    return (
+                      <form
+                        key={s.id}
+                        onSubmit={saveEditingShopItem}
+                        className="py-2.5 flex flex-wrap items-center gap-2"
                       >
-                        {s.name}
-                      </div>
-                      <div className="text-xs text-slate-400">{toPersianDigits(s.quantityText)}</div>
+                        <input
+                          type="text"
+                          value={editShopName}
+                          onChange={(e) => setEditShopName(e.target.value)}
+                          autoFocus
+                          className="flex-1 min-w-[140px] h-9 px-3 rounded-xl border border-teal-500 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                        />
+                        <input
+                          type="text"
+                          value={editShopQty}
+                          onChange={(e) => setEditShopQty(e.target.value)}
+                          className="w-24 h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-900 dark:text-slate-100"
+                        />
+                        <button
+                          type="submit"
+                          className="h-9 px-3 rounded-xl bg-teal-600 text-white text-xs font-bold"
+                        >
+                          ذخیره
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingShopId(null)}
+                          className="h-9 px-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs"
+                        >
+                          لغو
+                        </button>
+                      </form>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={s.id}
+                      onTouchStart={(e) => {
+                        const touch = e.touches[0];
+                        if (touch) setSwipeState({ id: s.id, startX: touch.clientX, dx: 0 });
+                      }}
+                      onTouchMove={(e) => {
+                        const touch = e.touches[0];
+                        if (!touch || !swipeState || swipeState.id !== s.id) return;
+                        // RTL-mirrored swipe: swipe right (positive dx) to reveal delete
+                        const delta = Math.max(0, Math.min(96, touch.clientX - swipeState.startX));
+                        setSwipeState({ ...swipeState, dx: delta });
+                      }}
+                      onTouchEnd={() => {
+                        if (swipeState && swipeState.id === s.id && swipeState.dx >= 72) {
+                          onDeleteShoppingItem(s.id);
+                          onShowToast(`«${s.name}» از لیست خرید حذف شد.`);
+                        }
+                        setSwipeState(null);
+                      }}
+                      style={{
+                        transform: swipeDx > 0 ? `translateX(${swipeDx}px)` : undefined,
+                        opacity: swipeDx > 0 ? Math.max(0.4, 1 - swipeDx / 120) : 1,
+                      }}
+                      className="shop-item-enter py-2.5 flex items-center justify-between gap-2 transition-transform"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onToggleShoppingItem(s.id)}
+                        aria-label={`تیک زدن ${s.name}`}
+                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+                      >
+                        <span
+                          className={`w-5 h-5 rounded-md border flex items-center justify-center transition-colors ${
+                            s.checked
+                              ? 'bg-teal-600 border-teal-600 text-white'
+                              : 'border-slate-300 dark:border-slate-600'
+                          }`}
+                        >
+                          {s.checked && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => startEditingShopItem(s)}
+                        className="flex-1 min-w-0 text-right py-0.5 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/50 px-1.5 transition-colors"
+                        title="برای ویرایش بزنید"
+                      >
+                        <div
+                          className={`text-sm font-medium truncate ${
+                            s.checked
+                              ? 'line-through text-slate-400'
+                              : 'text-slate-900 dark:text-slate-100'
+                          }`}
+                        >
+                          {s.name}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {toPersianDigits(s.quantityText)}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onDeleteShoppingItem(s.id)}
+                        aria-label={`حذف ${s.name} از لیست خرید`}
+                        className="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center justify-center shrink-0 transition-colors"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteShoppingItem(s.id)}
-                    aria-label={`حذف ${s.name} از لیست خرید`}
-                    className="w-9 h-9 rounded-lg text-slate-400 hover:text-rose-600 flex items-center justify-center"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
       )}

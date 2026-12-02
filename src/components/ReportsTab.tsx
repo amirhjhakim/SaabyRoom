@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Expense, Settlement, ExpenseCategory } from '../types';
 import {
   getMemberById,
@@ -7,6 +7,7 @@ import {
   formatJalaliMonthYear,
   calculateCategoryBreakdown,
   calculateMemberBalances,
+  computeClampedBarPercent,
 } from '../utils/dormLogic';
 import { MemberAvatar } from './SharedUI';
 import { PieChart, BarChart3, TrendingUp, TrendingDown } from 'lucide-react';
@@ -22,6 +23,12 @@ export function ReportsTab({
   const [activeCategory, setActiveCategory] = useState<ExpenseCategory | null>(
     null
   );
+  const [barsReady, setBarsReady] = useState(false);
+
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => setBarsReady(true));
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
 
   // Extract unique Jalali months from expenses
   const availableMonths: {
@@ -93,7 +100,7 @@ export function ReportsTab({
     : null;
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-6 pb-24 md:pb-10 select-none">
       {/* Header & Period Filter */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -116,7 +123,7 @@ export function ReportsTab({
             id="report-period-select"
             value={selectedMonthKey}
             onChange={(e) => setSelectedMonthKey(e.target.value)}
-            className="min-h-[44px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200"
+            className="min-h-[42px] px-3.5 py-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-200 focus:outline-none focus:border-teal-600"
           >
             <option value="ALL">کل دوره‌ها (همه ماه‌ها)</option>
             {availableMonths.map((m) => (
@@ -151,12 +158,13 @@ export function ReportsTab({
           </p>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Interactive SVG Donut/Pie Chart */}
-            <div className="lg:col-span-5 flex flex-col items-center justify-center">
-              <div className="relative w-56 h-56 flex items-center justify-center">
+            {/* Interactive SVG Donut/Pie Chart (zero native blue highlight) */}
+            <div className="lg:col-span-5 flex flex-col items-center justify-center select-none">
+              <div className="relative w-56 h-56 flex items-center justify-center select-none">
                 <svg
                   viewBox="0 0 200 200"
-                  className="w-full h-full -rotate-90 transform overflow-visible"
+                  className="w-full h-full -rotate-90 transform overflow-visible select-none outline-none"
+                  style={{ outline: 'none', WebkitTapHighlightColor: 'transparent' }}
                   role="img"
                   aria-label="نمودار دایره‌ای تفکیک هزینه‌ها"
                 >
@@ -182,7 +190,9 @@ export function ReportsTab({
                         strokeWidth={isSelected ? '34' : '28'}
                         strokeDasharray={slice.strokeDasharray}
                         strokeDashoffset={slice.strokeDashoffset}
-                        className="cursor-pointer transition-all duration-200 hover:opacity-90"
+                        tabIndex={-1}
+                        style={{ outline: 'none', WebkitTapHighlightColor: 'transparent' }}
+                        className="cursor-pointer transition-all duration-200 hover:opacity-90 outline-none select-none"
                         onClick={() =>
                           setActiveCategory(
                             isSelected ? null : slice.category
@@ -193,8 +203,17 @@ export function ReportsTab({
                   })}
                 </svg>
 
-                {/* Center Label inside Donut */}
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4 pointer-events-none">
+                {/* Center Button inside Donut (clean reset without any blue selection) */}
+                <button
+                  type="button"
+                  onClick={() => setActiveCategory(null)}
+                  aria-label={
+                    highlightedCategory
+                      ? 'نمایش مجموع کل هزینه‌ها'
+                      : 'مجموع کل هزینه‌ها'
+                  }
+                  className="absolute w-32 h-32 rounded-full flex flex-col items-center justify-center text-center px-3 select-none outline-none bg-transparent hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                >
                   <span className="text-xs text-slate-500 dark:text-slate-400">
                     {highlightedCategory
                       ? `دسته ${highlightedCategory.category}`
@@ -212,7 +231,7 @@ export function ReportsTab({
                       {toPersianDigits(highlightedCategory.percentage)}٪ از کل
                     </span>
                   )}
-                </div>
+                </button>
               </div>
               <p className="text-xs text-slate-400 dark:text-slate-500 mt-2">
                 برای مشاهده جزئیات هر بخش روی نمودار یا ردیف دسته بزنید
@@ -263,9 +282,11 @@ export function ReportsTab({
 
                       <div className="w-20 bg-slate-100 dark:bg-slate-800 h-2 rounded-full overflow-hidden hidden sm:block">
                         <div
-                          className="h-full rounded-full"
+                          className="h-full rounded-full transition-all duration-500 ease-out"
                           style={{
-                            width: `${Math.min(100, item.percentage)}%`,
+                            width: barsReady
+                              ? `${computeClampedBarPercent(item.percentage, 100)}%`
+                              : '0%',
                             backgroundColor: item.color,
                           }}
                         />
@@ -314,8 +335,12 @@ export function ReportsTab({
             const member = getMemberById(b.memberId);
             const isCreditor = b.netBalance > 10;
             const isDebtor = b.netBalance < -10;
-            const halfWidthPercent = Math.round(
-              (Math.abs(b.netBalance) / maxAbsNetBalance) * 50
+            // Clamped pill progress bar: semicircular ends + straight rectangular middle, never 100% full (max 93%)
+            const pillFillPercent = computeClampedBarPercent(
+              Math.abs(b.netBalance),
+              maxAbsNetBalance,
+              6,
+              93
             );
 
             return (
@@ -324,14 +349,14 @@ export function ReportsTab({
                 className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 space-y-3"
               >
                 <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
                     <MemberAvatar memberId={b.memberId} size="sm" />
                     <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
                       {member.fullName}
                     </span>
                   </div>
 
-                  <div className="text-left">
+                  <div className="text-left shrink-0">
                     {isCreditor && (
                       <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                         +{formatToman(b.netBalance)} طلبکار
@@ -350,30 +375,28 @@ export function ReportsTab({
                   </div>
                 </div>
 
-                {/* Diverging Two-Sided Comparative Bar with Central Zero Axis */}
-                <div className="relative w-full h-3.5 bg-slate-200/80 dark:bg-slate-700/60 rounded-full overflow-hidden">
-                  {/* Zero Center Marker */}
-                  <div
-                    className="absolute top-0 bottom-0 left-1/2 w-0.5 bg-slate-400 dark:bg-slate-500 z-10"
-                    aria-hidden="true"
-                  />
-                  {isCreditor && (
+                {/* Pill-shaped Credit / Debt Progress Bar (semicircular ends + rectangular middle, clamped <= 93%) */}
+                <div
+                  data-balance-pill={b.memberId}
+                  data-fill-percent={pillFillPercent}
+                  className="relative w-full h-4 bg-slate-200/80 dark:bg-slate-700/60 rounded-full overflow-hidden p-0.5"
+                >
+                  {(isCreditor || isDebtor) && (
                     <div
-                      className="absolute top-0 bottom-0 right-1/2 bg-emerald-500 dark:bg-emerald-400 rounded-r-full transition-all duration-300"
-                      style={{ width: `${Math.max(3, halfWidthPercent)}%` }}
-                    />
-                  )}
-                  {isDebtor && (
-                    <div
-                      className="absolute top-0 bottom-0 left-1/2 bg-rose-500 dark:bg-rose-400 rounded-l-full transition-all duration-300"
-                      style={{ width: `${Math.max(3, halfWidthPercent)}%` }}
+                      className={`h-full rounded-full transition-all duration-500 ease-out ${
+                        isCreditor
+                          ? 'bg-emerald-500 dark:bg-emerald-400'
+                          : 'bg-rose-500 dark:bg-rose-400'
+                      }`}
+                      style={{
+                        width: barsReady ? `${pillFillPercent}%` : '0%',
+                      }}
                     />
                   )}
                 </div>
 
                 <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   <span>مجموع پرداخت‌شده: {formatToman(b.totalPaid)}</span>
-                  <span className="text-[11px] text-slate-400">خط تراز صفر</span>
                   <span>سهم از هزینه‌ها: {formatToman(b.totalShare)}</span>
                 </div>
               </div>
@@ -396,8 +419,8 @@ export function ReportsTab({
         <div className="space-y-5 pt-2">
           {memberBalances.map((b) => {
             const member = getMemberById(b.memberId);
-            const paidPct = Math.round((b.totalPaid / maxPaidOrShare) * 100);
-            const sharePct = Math.round((b.totalShare / maxPaidOrShare) * 100);
+            const paidPct = computeClampedBarPercent(b.totalPaid, maxPaidOrShare, 6, 93);
+            const sharePct = computeClampedBarPercent(b.totalShare, maxPaidOrShare, 6, 93);
 
             return (
               <div key={b.memberId} className="space-y-2">
@@ -415,8 +438,8 @@ export function ReportsTab({
                     <span className="w-16 text-[11px] text-slate-500">پرداختی</span>
                     <div className="flex-1 h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-teal-600 dark:bg-teal-400 rounded-full"
-                        style={{ width: `${Math.max(2, paidPct)}%` }}
+                        className="h-full bg-teal-600 dark:bg-teal-400 rounded-full transition-all duration-500 ease-out"
+                        style={{ width: barsReady ? `${paidPct}%` : '0%' }}
                       />
                     </div>
                   </div>
@@ -424,8 +447,8 @@ export function ReportsTab({
                     <span className="w-16 text-[11px] text-slate-500">سهم مصرف</span>
                     <div className="flex-1 h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-slate-400 dark:bg-slate-500 rounded-full"
-                        style={{ width: `${Math.max(2, sharePct)}%` }}
+                        className="h-full bg-slate-400 dark:bg-slate-500 rounded-full transition-all duration-500 ease-out"
+                        style={{ width: barsReady ? `${sharePct}%` : '0%' }}
                       />
                     </div>
                   </div>

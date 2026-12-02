@@ -7,9 +7,11 @@ import {
   parseNumericInput,
   JALALI_MONTHS,
   getJalaliMonthDays,
+  getJalaliMonthStartWeekday,
+  getTodayJalali,
   formatJalaliDate,
 } from '../utils/dormLogic';
-import { Calendar, ChevronDown, AlertTriangle } from 'lucide-react';
+import { Calendar, ChevronDown, AlertTriangle, Search, X } from 'lucide-react';
 
 export function MemberAvatar({
   memberId,
@@ -126,8 +128,9 @@ export function JalaliDatePicker({
   const daysArray = Array.from({ length: daysInMonth }, (_, i) => i + 1);
   const weekDays = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
 
-  // Offset so days fall realistically on a Saturday-first grid
-  const startOffset = (value.year + value.month * 2) % 7;
+  // Exact weekday for day 1 of this Jalali month (0 = Saturday ... 6 = Friday)
+  const startOffset = getJalaliMonthStartWeekday(value.year, value.month);
+  const today = getTodayJalali();
 
   return (
     <div className="w-full relative">
@@ -178,14 +181,25 @@ export function JalaliDatePicker({
               onChange={(e) =>
                 onChange({ ...value, year: Number(e.target.value) })
               }
-              className="w-28 min-h-[40px] px-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium text-slate-900 dark:text-slate-100 tabular-nums"
+              className="w-24 min-h-[40px] px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium text-slate-900 dark:text-slate-100 tabular-nums"
             >
-              {[1404, 1405, 1406].map((yr) => (
+              {[today.year - 1, today.year, today.year + 1].map((yr) => (
                 <option key={yr} value={yr}>
                   {toPersianDigits(yr)}
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={() => {
+                onChange(today);
+                setOpen(false);
+              }}
+              className="min-h-[40px] px-2.5 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 text-xs font-bold shrink-0"
+            >
+              امروز
+            </button>
           </div>
 
           <div className="grid grid-cols-7 gap-1 text-center text-xs text-slate-400 dark:text-slate-500 mb-1.5 font-medium">
@@ -287,3 +301,43 @@ export function ConfirmDialog({
     </div>
   );
 }
+
+/**
+ * Slim unified 40px search bar used across Expenses and Inventory screens
+ */
+export function SlimSearchBar({
+  value,
+  onChange,
+  placeholder,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (val: string) => void;
+  placeholder: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <div className="relative flex-1">
+      <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        aria-label={ariaLabel || placeholder}
+        className="w-full h-10 pr-9 pl-9 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 dark:focus:border-teal-500 transition-colors"
+      />
+      {value.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onChange('')}
+          aria-label="پاک کردن جستجو"
+          className="w-7 h-7 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center absolute left-1.5 top-1/2 -translate-y-1/2 transition-colors"
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+

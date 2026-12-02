@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  Search,
   Plus,
   Trash2,
   Edit3,
@@ -35,6 +34,7 @@ import {
   JalaliDatePicker,
   MemberAvatar,
   PersianNumberInput,
+  SlimSearchBar,
 } from './SharedUI';
 import { CustomScrollArea } from './ScrollIndicator';
 
@@ -323,18 +323,13 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const sortedMonthKeys = Object.keys(groupedByMonth).sort((a, b) => b.localeCompare(a));
 
   return (
-    <div className="space-y-5 pb-24">
-      {/* Search Bar */}
-      <div className="relative">
-        <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="جستجوی عنوان یا توضیح هزینه..."
-          className="w-full min-h-[48px] pr-10 pl-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-teal-600"
-        />
-      </div>
+    <div className="space-y-5 pb-24 md:pb-10">
+      {/* Slim Search Bar */}
+      <SlimSearchBar
+        value={searchQuery}
+        onChange={setSearchQuery}
+        placeholder="جستجوی عنوان یا توضیح هزینه..."
+      />
 
       {/* Filters: Category & Person */}
       <div className="space-y-2.5">
@@ -397,14 +392,31 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
 
       {/* Grouped Expense List */}
       {sortedMonthKeys.length === 0 ? (
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-12 text-center">
-          <Receipt className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto mb-3" />
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+          <Receipt className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto" />
           <div className="text-base font-bold text-slate-800 dark:text-slate-200">
-            هنوز هزینه‌ای ثبت نشده
+            {expenses.length === 0
+              ? 'هنوز هزینه‌ای ثبت نشده'
+              : 'هزینه‌ای با این فیلتر یافت نشد'}
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            با زدن دکمه «+ هزینه جدید» اولین خرید یا قبض اتاق را ثبت کنید.
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {expenses.length === 0
+              ? 'اولین خرید یا قبض اتاق را ثبت کنید تا سهم هر نفر به‌صورت خودکار محاسبه شود.'
+              : 'عبارت جستجو یا فیلترهای انتخاب‌شده را تغییر دهید.'}
           </p>
+          {expenses.length === 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                resetForm();
+                setIsAddModalOpen(true);
+              }}
+              className="mt-1 min-h-[42px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              <span>اولین هزینه را ثبت کنید</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-6">
@@ -489,7 +501,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
           setIsAddModalOpen(true);
         }}
         aria-label="ثبت هزینه جدید"
-        className="fixed bottom-20 left-5 z-30 h-14 px-5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-lg shadow-teal-600/25 flex items-center gap-2 active:scale-95 transition-all"
+        className="fixed bottom-20 md:bottom-6 left-5 z-30 h-14 px-5 rounded-2xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-sm shadow-lg shadow-teal-600/25 flex items-center gap-2 active:scale-95 transition-all"
       >
         <Plus className="w-5 h-5" />
         <span>هزینه جدید</span>
